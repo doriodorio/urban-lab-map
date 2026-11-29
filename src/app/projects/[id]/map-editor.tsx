@@ -561,7 +561,7 @@ export function MapEditor({
   const sheetShown =
     sheetOpen || Boolean(pendingGeometry || composingSource);
   const [panel, setPanel] = useState<
-    "layers" | "filters" | "import" | "basemap" | "trash" | null
+    "layers" | "items" | "import" | "basemap" | "trash" | null
   >("layers");
   // Seeded from the project so the editor opens on the map the group chose,
   // and so what a visitor sees matches what was arranged here.
@@ -1590,7 +1590,7 @@ export function MapEditor({
           <span aria-hidden className="h-1 w-9 rounded-full bg-ink/20" />
           <span className="sr-only">Close the panel</span>
         </button>
-        {/* Search sits above the tabs rather than inside Filters: it's reached
+        {/* Search sits above the tabs rather than inside Items: it's reached
             constantly, and shouldn't cost a tab switch to get to. */}
         <SearchBox
           query={query}
@@ -1598,8 +1598,8 @@ export function MapEditor({
           results={visibleItems}
           totalCount={items.length}
           onSelectResult={focusItem}
-          // The Filters tab lists the same matches just below.
-          showResults={panel !== "filters"}
+          // The Items tab lists the same matches just below.
+          showResults={panel !== "items"}
         />
 
         <div className="sticky top-0 z-10 flex border-b border-rule bg-card max-md:top-10">
@@ -1609,9 +1609,9 @@ export function MapEditor({
             onClick={() => setPanel("layers")}
           />
           <PanelTab
-            label="Filters"
-            active={panel === "filters"}
-            onClick={() => setPanel("filters")}
+            label="Items"
+            active={panel === "items"}
+            onClick={() => setPanel("items")}
           />
           <PanelTab
             label="Import"
@@ -1646,8 +1646,8 @@ export function MapEditor({
           />
         )}
 
-        {panel === "filters" && (
-          <FiltersPanel
+        {panel === "items" && (
+          <ItemsPanel
             items={items}
             results={visibleItems}
             layerColor={layerColor}
@@ -2743,7 +2743,7 @@ function TrashPanel({
  * The list starts whole and shrinks as filters are applied, matching what the
  * map is showing. The controls are kept short so that it starts in sight.
  */
-function FiltersPanel({
+function ItemsPanel({
   items,
   results,
   layerColor,
