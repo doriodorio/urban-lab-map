@@ -353,19 +353,90 @@ export function Board({
     null
   );
 
+  /**
+   * Every finger currently on the board.
+   *
+   * Kept because two of them mean something one does not. The surface is
+   * `touch-none`, which hands us the gestures the browser would otherwise
+   * handle itself - so we have to answer for the pinch, or there is no way
+   * to zoom on a phone at all, the wheel being a thing a phone has not got.
+   */
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const pinchFrom = useRef<{
+    gap: number;
+    midX: number;
+    midY: number;
+    scale: number;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  /** The two fingers' distance apart, and the point between them. */
+  const pinchOf = (rect: DOMRect) => {
+    const [a, b] = [...touches.current.values()];
+    return {
+      gap: Math.hypot(a.x - b.x, a.y - b.y),
+      midX: (a.x + b.x) / 2 - rect.left,
+      midY: (a.y + b.y) / 2 - rect.top,
+    };
+  };
+
   const onSurfacePointerDown = (e: React.PointerEvent) => {
     // Only the background pans. A card handles its own pointer and stops the
     // event, so this never fires for one.
     if (e.button !== 0) return;
+    touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     setSelected(null);
     frames.setSelected(null);
     setConnectingFrom(null);
-    panFrom.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+
+    const rect = surface.current?.getBoundingClientRect();
+    if (touches.current.size === 2 && rect) {
+      // The second finger takes the gesture over from the first: a pinch that
+      // also drifts is one movement, and leaving the pan running underneath
+      // it would move the board twice over.
+      panFrom.current = null;
+      pinchFrom.current = {
+        ...pinchOf(rect),
+        scale: view.scale,
+        x: view.x,
+        y: view.y,
+      };
+      return;
+    }
+    panFrom.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
   };
 
   const onSurfacePointerMove = (e: React.PointerEvent) => {
     if (connectingFrom) setPointer(toBoard(e.clientX, e.clientY));
+    if (touches.current.has(e.pointerId)) {
+      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    const pinch = pinchFrom.current;
+    const rect = surface.current?.getBoundingClientRect();
+    if (pinch && rect && touches.current.size === 2) {
+      const now = pinchOf(rect);
+      if (pinch.gap > 0) {
+        const scale = Math.min(
+          MAX_SCALE,
+          Math.max(MIN_SCALE, (pinch.scale * now.gap) / pinch.gap)
+        );
+        const ratio = scale / pinch.scale;
+        // The board point that was between the fingers stays between them,
+        // which is what makes a pinch feel like handling the thing itself.
+        // Reading the midpoint afresh each time is also what lets two
+        // fingers moving together pan, with no second gesture for it.
+        setView({
+          scale,
+          x: now.midX - (pinch.midX - pinch.x) * ratio,
+          y: now.midY - (pinch.midY - pinch.y) * ratio,
+        });
+      }
+      return;
+    }
+
     const from = panFrom.current;
     if (!from) return;
     setView((v) => ({
@@ -375,8 +446,13 @@ export function Board({
     }));
   };
 
-  const onSurfacePointerUp = () => {
+  const onSurfacePointerUp = (e: React.PointerEvent) => {
+    touches.current.delete(e.pointerId);
     panFrom.current = null;
+    // A pinch ends when either finger leaves. The one still down is not
+    // promoted to a pan: it has not moved, and the board would jump by
+    // however far it had travelled during the pinch.
+    if (touches.current.size < 2) pinchFrom.current = null;
   };
 
   /** Zoom towards the cursor, so the thing under it stays under it. */
@@ -389,6 +465,24 @@ export function Board({
       const ratio = scale / v.scale;
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
+      return { scale, x: px - (px - v.x) * ratio, y: py - (py - v.y) * ratio };
+    });
+  };
+
+  /**
+   * Zoom by a step, about the middle of the view.
+   *
+   * A button has no cursor to zoom towards, and the middle is the only
+   * honest answer: whatever you were looking at is what stays.
+   */
+  const zoomBy = (factor: number) => {
+    const rect = surface.current?.getBoundingClientRect();
+    if (!rect) return;
+    const px = rect.width / 2;
+    const py = rect.height / 2;
+    setView((v) => {
+      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, v.scale * factor));
+      const ratio = scale / v.scale;
       return { scale, x: px - (px - v.x) * ratio, y: py - (py - v.y) * ratio };
     });
   };
@@ -775,52 +869,126 @@ export function Board({
         className="z-20 shrink-0 border-b border-rule"
       />
 
-      {/* The two ways of putting something on the board, at the foot of it -
-          the corner where the map keeps the answer to the same question.
+      {/* Everything that sits over the foot of the board, in one row: what
+          you put on it at the left, how close you are at the right.
 
-          Outside the surface rather than inside it, which is not only about
-          where it looks right: the surface pans on any pointer that reaches
-          it, so a toolbar sitting in it would drag the board every time
-          somebody pressed a button. */}
-      <div className="absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-6rem)] flex-wrap items-center gap-1.5 rounded-md border border-rule bg-card p-1.5">
-        <button
-          type="button"
-          onClick={() => setComposing(true)}
-          className="press rounded-xl bg-ink px-3.5 py-1.5 text-[13px] font-medium text-paper"
-        >
-          New card
-        </button>
-        <button
-          type="button"
-          onClick={() => setPicking(true)}
-          className="press rounded-xl px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
-        >
-          From the map
-          <span className="ml-1.5 tabular-nums opacity-60">
-            {offBoard.length}
-          </span>
-        </button>
-        {storedFrames && (
+          One row rather than two pinned corners, because two corners
+          collide. Pinned separately, the left cluster reached 211px on a
+          phone and the right one began at 207, and the only thing holding
+          them apart was a width worked out by hand - which the next button
+          added to either would have made wrong again. As a row they wrap
+          instead, whatever they come to hold.
+
+          The row takes no pointer of its own: the gap between the two
+          clusters is board, and a finger there should pan it.
+
+          All of it outside the surface rather than inside, which is not only
+          about where it looks right - the surface pans on any pointer that
+          reaches it, so a toolbar sitting in it would drag the board every
+          time somebody pressed a button. */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-wrap items-end gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-md border border-rule bg-card p-1.5">
           <button
             type="button"
-            onClick={addFrame}
-            className="press rounded-xl px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
+            onClick={() => setComposing(true)}
+            className="press rounded-xl bg-ink px-3.5 py-1.5 text-[13px] font-medium text-paper"
           >
-            New frame
+            New card
           </button>
-        )}
-        {frames.frames.length > 0 && (
           <button
             type="button"
-            onClick={() => setListingFrames(true)}
+            onClick={() => setPicking(true)}
             className="press rounded-xl px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
           >
-            Frames
+            From the map
             <span className="ml-1.5 tabular-nums opacity-60">
-              {frames.frames.length}
+              {offBoard.length}
             </span>
           </button>
-        )}
+          {storedFrames && (
+            <button
+              type="button"
+              onClick={addFrame}
+              className="press rounded-xl px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
+            >
+              New frame
+            </button>
+          )}
+          {frames.frames.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setListingFrames(true)}
+              className="press rounded-xl px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
+            >
+              Frames
+              <span className="ml-1.5 tabular-nums opacity-60">
+                {frames.frames.length}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Zoom.
+
+            Until now the wheel was the whole of it, which is no answer on a
+            phone - a phone has no wheel, and the surface is `touch-none`, so
+            the browser's own pinch is off too - and barely one on a laptop,
+            where nothing on the screen said the board could zoom at all. The
+            map has had these two marks in a corner since the first week and
+            nobody has ever had to be told what they are.
+
+            `ml-auto` rather than the row's own spacing, so that when the row
+            wraps this cluster still finishes at the right-hand end of
+            whatever line it lands on. */}
+        <div className="pointer-events-auto ml-auto flex items-center gap-0.5 rounded-md border border-rule bg-card p-1">
+          <button
+            type="button"
+            onClick={() => zoomBy(1 / 1.25)}
+            disabled={view.scale <= MIN_SCALE}
+            title="Zoom out"
+            aria-label="Zoom out"
+            className="press rounded-lg px-2.5 py-1 text-[15px] leading-none text-ink-secondary hover:text-ink disabled:opacity-30"
+          >
+            &minus;
+          </button>
+          {/* The reading is the control: a board at 38% says so, and pressing
+              it goes back to full size without hunting for the step that
+              happens to land there. */}
+          <button
+            type="button"
+            onClick={() => zoomBy(1 / view.scale)}
+            title="Back to full size"
+            className="press rounded-lg px-1.5 py-1 text-[12px] tabular-nums leading-none text-ink-secondary hover:text-ink"
+          >
+            {Math.round(view.scale * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => zoomBy(1.25)}
+            disabled={view.scale >= MAX_SCALE}
+            title="Zoom in"
+            aria-label="Zoom in"
+            className="press rounded-lg px-2.5 py-1 text-[15px] leading-none text-ink-secondary hover:text-ink disabled:opacity-30"
+          >
+            +
+          </button>
+          {(onBoard.length > 0 || frames.frames.length > 0) && (
+            <>
+              <span aria-hidden className="mx-0.5 h-4 w-px bg-ink/15" />
+              {/* The way back when a card has been dragged somewhere the
+                  view cannot find again - the board has no edges to stop
+                  you. */}
+              <button
+                type="button"
+                onClick={() => frameOn([...occupied, ...frames.frames])}
+                title="Bring everything on the board into view"
+                className="press rounded-lg px-2 py-1 text-[12px] leading-none text-ink-secondary hover:text-ink"
+              >
+                Fit
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {(error ?? notice) && (
@@ -841,6 +1009,10 @@ export function Board({
         onPointerDown={onSurfacePointerDown}
         onPointerMove={onSurfacePointerMove}
         onPointerUp={onSurfacePointerUp}
+        // A finger the system takes back - a notification, a palm, the edge
+        // of the screen - never sends pointerup, and without this the board
+        // would still believe it was mid-pinch.
+        onPointerCancel={onSurfacePointerUp}
         onWheel={onWheel}
         onDragOver={(e) => {
           // Without preventDefault the browser navigates away to the file
