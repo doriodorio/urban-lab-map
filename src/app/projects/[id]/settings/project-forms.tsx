@@ -169,7 +169,7 @@ export function RemoveMemberButton({
     >
       <button
         type="submit"
-        className="text-xs text-ink-muted underline hover:text-red-600"
+        className="inline-flex min-h-8 items-center px-1 text-xs text-ink-muted underline hover:text-red-600 max-md:min-h-11 max-md:px-2"
       >
         Remove
       </button>
@@ -190,7 +190,7 @@ export function CancelInvitationButton({
     >
       <button
         type="submit"
-        className="text-xs text-ink-muted underline hover:text-red-600"
+        className="inline-flex min-h-8 items-center px-1 text-xs text-ink-muted underline hover:text-red-600 max-md:min-h-11 max-md:px-2"
       >
         Cancel
       </button>
@@ -279,7 +279,7 @@ export function PublishControls({
             }
           }}
         >
-          <button type="submit" className="text-sm text-red-600 underline">
+          <button type="submit" className="inline-flex min-h-8 items-center px-1 text-sm text-red-600 underline max-md:min-h-11 max-md:px-2">
             Unpublish
           </button>
         </form>
@@ -350,7 +350,7 @@ export function DeleteProjectButton({
     >
       <button
         type="submit"
-        className="text-sm text-red-600 underline"
+        className="inline-flex min-h-8 items-center px-1 text-sm text-red-600 underline max-md:min-h-11 max-md:px-2"
       >
         Delete project
       </button>

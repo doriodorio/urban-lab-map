@@ -1775,7 +1775,7 @@ function LayerPanel({
             checked={showPerimeter}
             onChange={onTogglePerimeter}
             disabled={!hasPerimeter}
-            className="accent-ink"
+            className="size-4 shrink-0 accent-ink"
           />
           {/* A dashed swatch, matching how it is drawn, rather than the solid
               dot a real layer gets - it is an annotation, not content. */}
@@ -1816,17 +1816,25 @@ function LayerPanel({
             // reachable by accident.
             className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] hover:bg-ink/[0.04]"
           >
-            <input
-              type="checkbox"
-              checked={!hiddenLayerIds.has(layer.id)}
-              onChange={() => onToggle(layer.id)}
-              className="accent-ink"
-            />
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/10"
-              style={{ background: layer.color ?? UNASSIGNED_COLOR }}
-            />
-            <span className="flex-1 truncate">{layer.name}</span>
+            {/* The box, the colour and the name are one target, the way the
+                perimeter's row above already is. A browser's checkbox is
+                13px across, and hiding a layer is the thing in this panel
+                people do most; the row it sits in is the size it should
+                always have been. The edit and delete marks stay outside the
+                label, or pressing one would toggle the layer as well. */}
+            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-1 max-md:py-2">
+              <input
+                type="checkbox"
+                checked={!hiddenLayerIds.has(layer.id)}
+                onChange={() => onToggle(layer.id)}
+                className="size-4 shrink-0 accent-ink"
+              />
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/10"
+                style={{ background: layer.color ?? UNASSIGNED_COLOR }}
+              />
+              <span className="flex-1 truncate">{layer.name}</span>
+            </label>
             <span className="code shrink-0 tabular-nums opacity-70 group-hover:opacity-0">
               LYR&middot;{String(layers.indexOf(layer) + 1).padStart(3, "0")}
             </span>

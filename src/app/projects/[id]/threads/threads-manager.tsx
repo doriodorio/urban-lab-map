@@ -277,7 +277,7 @@ function ThreadEditor({
                     >
                       <button
                         type="submit"
-                        className="text-xs text-ink-muted underline hover:text-red-600"
+                        className="inline-flex min-h-8 items-center px-1 text-xs text-ink-muted underline hover:text-red-600 max-md:min-h-11 max-md:px-2"
                       >
                         Remove
                       </button>
@@ -325,7 +325,7 @@ function ThreadEditor({
                 >
                   <button
                     type="submit"
-                    className="w-full truncate py-1 text-left text-sm text-blue-600 underline"
+                    className="w-full truncate py-1 text-left text-sm text-blue-600 underline max-md:py-3"
                   >
                     {item.title || "Untitled"}
                   </button>
@@ -352,7 +352,10 @@ function ThreadEditor({
         }}
         className="border-t border-rule pt-3"
       >
-        <button type="submit" className="text-sm text-red-600 underline">
+        <button
+          type="submit"
+          className="inline-flex min-h-8 items-center px-1 text-sm text-red-600 underline max-md:min-h-11 max-md:px-2"
+        >
           Delete thread
         </button>
       </form>
@@ -375,10 +378,14 @@ function MoveButton({
         await onMove();
       }}
     >
+      {/* Square and sized rather than wrapped around its arrow. Ordering the
+          tour is the whole of this screen, and these were 24x18 - a target
+          for a cursor, on a page a group is as likely to be arranging on a
+          phone. */}
       <button
         type="submit"
         disabled={disabled}
-        className="rounded border border-rule px-1.5 text-xs disabled:opacity-30"
+        className="inline-flex size-8 items-center justify-center rounded border border-rule text-xs disabled:opacity-30 max-md:size-11"
       >
         {label}
       </button>
