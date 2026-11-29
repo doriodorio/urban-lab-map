@@ -687,56 +687,83 @@ export function PublicViewer({
           panelRef={marginPanelRef}
         />
 
-        <select
-          ref={styleSelectRef}
-          value={mapStyleId}
-          onChange={(e) => setMapStyleId(e.target.value)}
-          aria-label="Base map"
-          className="absolute right-24 top-3 z-10 rounded-md border border-rule bg-card px-2 py-1.5 text-[12px] outline-none"
-        >
-          {MAP_STYLES.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-            </option>
-          ))}
-        </select>
+        {/* Everything across the head of the map, in one row: whose project
+            this is at the left, the three controls at the right.
 
-        <button
-          ref={perimeterButtonRef}
-          type="button"
-          onClick={() => setShowPerimeter((on) => !on)}
-          title="Outline the area this project covers"
-          className={`press absolute right-44 top-3 z-10 rounded-md border border-rule px-3 py-1.5 text-[12px] font-medium ${
-            showPerimeter ? "bg-ink text-white" : "bg-card text-ink"
-          }`}
-        >
-          Perimeter
-        </button>
+            They used to be pinned separately, at right-3, right-24 and
+            right-44 - offsets measured on a laptop. On a 375px screen those
+            put Perimeter at 118-199 and the base-map list at 156-279, one on
+            top of the other, and both of them over the project's own name,
+            which sat under them at 12-271. The name of the work and its
+            description were covered by its own controls, in the view a group
+            sends to someone else.
 
-        <button
-          ref={galleryButtonRef}
-          type="button"
-          onClick={() => setGalleryOn((on) => !on)}
-          title="Show items as thumbnails with their titles in the margins"
-          className={`press absolute right-3 top-3 z-10 rounded-md border border-rule px-3 py-1.5 text-[12px] font-medium ${
-            galleryOn ? "bg-ink text-white" : "bg-card text-ink"
-          }`}
-        >
-          Gallery
-        </button>
+            A row cannot do that. Where there is room the controls finish at
+            the right-hand end of the line; where there is not, they wrap
+            below the name instead of onto it. The row takes no pointer of
+            its own - the space between the name and the controls is map.
 
-        <div
-          ref={titleCardRef}
-          className="absolute left-3 top-3 max-w-[70%] rounded-md border border-rule bg-card px-3.5 py-2.5"
-        >
-          <p className="text-[15px] font-semibold leading-tight tracking-[-0.01em]">
-            {project.name}
-          </p>
-          {project.description && (
-            <p className="mt-0.5 text-[13px] leading-snug text-ink-secondary">
-              {project.description}
+            The padding at the right is MapLibre's own column: its zoom and
+            compass cluster is 39px wide and lives there at every width. Kept
+            at every width too, and not behind a breakpoint, because the map
+            here is half the window - 512px on a 1024px screen - so the row
+            wraps on a laptop for the same reason it wraps on a phone, and a
+            rule written for phones would have missed it. The app's controls
+            stop short of that column rather than sitting on the map's. */}
+        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-start gap-2 pr-10">
+          <div
+            ref={titleCardRef}
+            className="pointer-events-auto max-w-full rounded-md border border-rule bg-card px-3.5 py-2.5"
+          >
+            <p className="text-[15px] font-semibold leading-tight tracking-[-0.01em]">
+              {project.name}
             </p>
-          )}
+            {project.description && (
+              <p className="mt-0.5 text-[13px] leading-snug text-ink-secondary">
+                {project.description}
+              </p>
+            )}
+          </div>
+
+          <div className="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-2">
+            <button
+              ref={perimeterButtonRef}
+              type="button"
+              onClick={() => setShowPerimeter((on) => !on)}
+              title="Outline the area this project covers"
+              className={`press rounded-md border border-rule px-3 py-1.5 text-[12px] font-medium ${
+                showPerimeter ? "bg-ink text-white" : "bg-card text-ink"
+              }`}
+            >
+              Perimeter
+            </button>
+
+            <select
+              ref={styleSelectRef}
+              value={mapStyleId}
+              onChange={(e) => setMapStyleId(e.target.value)}
+              aria-label="Base map"
+              className="rounded-md border border-rule bg-card px-2 py-1.5 text-[12px] outline-none"
+            >
+              {MAP_STYLES.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              ref={galleryButtonRef}
+              type="button"
+              onClick={() => setGalleryOn((on) => !on)}
+              title="Show items as thumbnails with their titles in the margins"
+              className={`press rounded-md border border-rule px-3 py-1.5 text-[12px] font-medium ${
+                galleryOn ? "bg-ink text-white" : "bg-card text-ink"
+              }`}
+            >
+              Gallery
+            </button>
+          </div>
         </div>
       </div>
 

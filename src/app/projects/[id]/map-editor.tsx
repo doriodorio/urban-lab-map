@@ -540,6 +540,13 @@ export function MapEditor({
   const [sheetOpen, setSheetOpen] = useState(false);
   const sheetShown =
     sheetOpen || Boolean(selectedItem || pendingGeometry || composingSource);
+  const sheetRef = useRef<HTMLElement | null>(null);
+  // Opening on the item is not enough on its own: the sheet keeps however far
+  // it was scrolled, so a group that had been down in the layer list would
+  // tap a marker and still be looking at the layer list.
+  useEffect(() => {
+    if (selectedItemId) sheetRef.current?.scrollTo({ top: 0 });
+  }, [selectedItemId]);
   const [panel, setPanel] = useState<
     "layers" | "filters" | "import" | "basemap" | "trash" | null
   >("layers");
@@ -1451,7 +1458,19 @@ export function MapEditor({
       {/* Beside the map on a desktop; a sheet over it on a phone, where 384px
           of panel and 375px of screen cannot both exist. The map keeps its
           full width underneath either way. */}
+      {/* Below md the children are reordered rather than rewritten: whatever
+          the last tap produced - the item behind a marker, the form behind a
+          dropped point - comes first, and the search, the tabs and the panels
+          follow it.
+
+          Written in the order a laptop wants, where the panel stands beside
+          the map and all of it is on screen at once. On a phone the sheet is
+          68dvh and the panels are tall, so the same order put the item panel
+          at y=708 of 812 - a strip a hundred pixels high at the bottom edge,
+          with five hundred more below the fold. Tapping a photograph on the
+          map answered with the layer list. */}
       <aside
+        ref={sheetRef}
         className={`flex flex-col overflow-y-auto border-rule bg-card transition-transform duration-200 max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[68dvh] max-md:rounded-t-xl max-md:border-t max-md:shadow-[0_-8px_24px_rgba(0,0,0,0.14)] md:w-96 md:border-l ${
           sheetShown
             ? ""
@@ -1468,7 +1487,7 @@ export function MapEditor({
             setSheetOpen(false);
             setSelectedItemId(null);
           }}
-          className="press sticky top-0 z-20 flex h-10 w-full shrink-0 items-center justify-center border-b border-rule bg-card md:hidden"
+          className="press sticky top-0 z-20 flex h-10 w-full shrink-0 items-center justify-center border-b border-rule bg-card max-md:order-first md:hidden"
         >
           <span aria-hidden className="h-1 w-9 rounded-full bg-ink/20" />
           <span className="sr-only">Close the panel</span>
@@ -3052,7 +3071,10 @@ function NewItemForm({
   return (
     <form
       action={formAction}
-      className="flex flex-col gap-2 border-t border-rule p-4"
+      // Ahead of the panels below md, like the item panel and for the same
+      // reason: this form is what pressing Here or dropping a point just
+      // produced, and it is not something to go looking for.
+      className="flex flex-col gap-2 border-t border-rule p-4 max-md:order-[-1]"
     >
       <p className="label">
         {geometry ? `New item — ${geometryLabel(geometry)}` : "New source — no location"}
@@ -3380,7 +3402,11 @@ function ItemDetail({
   }
 
   return (
-    <div className="step-forward flex flex-col gap-2.5 border-t border-rule p-4">
+    // `order` below md, for the reason given at the sheet itself: on a phone
+    // this panel is the answer to a tap on the map, and an answer does not
+    // belong under the layer list. On a laptop the panel stands beside the
+    // map and the order it was written in is the right one.
+    <div className="step-forward flex flex-col gap-2.5 border-t border-rule p-4 max-md:order-[-1]">
       <div className="flex items-center justify-between gap-2">
         <select
           value={layerId}
