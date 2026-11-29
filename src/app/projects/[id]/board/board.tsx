@@ -937,6 +937,13 @@ export function Board({
             map has had these two marks in a corner since the first week and
             nobody has ever had to be told what they are.
 
+            The two steps are for a mouse, and below md they go: the pinch
+            says the same thing with the hand already holding the phone, and
+            a 23px-tall button is a poor way to repeat it. What stays is what
+            no gesture can do - go back to full size, and bring everything
+            into view - and with the room the other two leave, those two
+            become targets a thumb can actually hit.
+
             `ml-auto` rather than the row's own spacing, so that when the row
             wraps this cluster still finishes at the right-hand end of
             whatever line it lands on. */}
@@ -947,7 +954,7 @@ export function Board({
             disabled={view.scale <= MIN_SCALE}
             title="Zoom out"
             aria-label="Zoom out"
-            className="press rounded-lg px-2.5 py-1 text-[15px] leading-none text-ink-secondary hover:text-ink disabled:opacity-30"
+            className="press rounded-lg px-2.5 py-1 text-[15px] leading-none text-ink-secondary hover:text-ink disabled:opacity-30 max-md:hidden"
           >
             &minus;
           </button>
@@ -958,7 +965,7 @@ export function Board({
             type="button"
             onClick={() => zoomBy(1 / view.scale)}
             title="Back to full size"
-            className="press rounded-lg px-1.5 py-1 text-[12px] tabular-nums leading-none text-ink-secondary hover:text-ink"
+            className="press inline-flex items-center justify-center rounded-lg px-1.5 py-1 text-[12px] tabular-nums leading-none text-ink-secondary hover:text-ink max-md:min-h-11 max-md:px-3"
           >
             {Math.round(view.scale * 100)}%
           </button>
@@ -968,7 +975,7 @@ export function Board({
             disabled={view.scale >= MAX_SCALE}
             title="Zoom in"
             aria-label="Zoom in"
-            className="press rounded-lg px-2.5 py-1 text-[15px] leading-none text-ink-secondary hover:text-ink disabled:opacity-30"
+            className="press rounded-lg px-2.5 py-1 text-[15px] leading-none text-ink-secondary hover:text-ink disabled:opacity-30 max-md:hidden"
           >
             +
           </button>
@@ -982,7 +989,7 @@ export function Board({
                 type="button"
                 onClick={() => frameOn([...occupied, ...frames.frames])}
                 title="Bring everything on the board into view"
-                className="press rounded-lg px-2 py-1 text-[12px] leading-none text-ink-secondary hover:text-ink"
+                className="press inline-flex items-center justify-center rounded-lg px-2 py-1 text-[12px] leading-none text-ink-secondary hover:text-ink max-md:min-h-11 max-md:px-4"
               >
                 Fit
               </button>
