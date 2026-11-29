@@ -10,7 +10,7 @@ import {
 } from "@/lib/board-layout";
 
 /**
- * Frames: named rectangles on the board. See supabase/board_frames.sql.
+ * Frames: named rectangles on the board. See board_frames.sql.
  *
  * No membership check of their own, for the same reason setItemCanvas has
  * none: row level security matches no rows for a stranger, and each action

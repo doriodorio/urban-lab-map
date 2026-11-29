@@ -20,7 +20,7 @@ export type Box = { x: number; y: number; w: number; h: number };
 /** How far from the origin anything on the board may be, in board units. */
 export const BOARD_LIMIT = 100_000;
 
-/** The same minimums supabase/board_frames.sql enforces. */
+/** The same minimums board_frames.sql enforces. */
 export const FRAME_MIN_WIDTH = 200;
 export const FRAME_MIN_HEIGHT = 150;
 

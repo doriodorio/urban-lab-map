@@ -81,7 +81,7 @@ export default async function BoardPage({
   ]);
 
   // The one failure the board opens through: the table not being there yet,
-  // when the code has been deployed ahead of supabase/board_frames.sql. There
+  // when the code has been deployed ahead of board_frames.sql. There
   // are no frames to lose in that case, and the cards should not wait for
   // them. PostgREST and Postgres each have their own code for it.
   const noFramesTable = ["PGRST205", "42P01"].includes(
