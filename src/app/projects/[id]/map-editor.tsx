@@ -17,6 +17,7 @@ import {
 import { ProjectBar } from "@/components/project-bar";
 import { LinkPreview } from "@/components/link-preview";
 import { ItemPopup } from "@/components/item-popup";
+import { askConfirm } from "@/lib/ask-confirm";
 import { TypeIcon } from "@/components/type-icon";
 import {
   CATEGORIES,
@@ -1838,7 +1839,9 @@ function LayerEditRow({
           type="button"
           disabled={!changed || saving || !name.trim()}
           onClick={async () => {
-            if (!confirm(confirmMessage())) return;
+            if (!(await askConfirm(confirmMessage(), { ok: "Save layer" }))) {
+              return;
+            }
             setSaving(true);
             setError(await onSave(name, color));
             setSaving(false);
@@ -1982,16 +1985,12 @@ function LayerPanel({
             </button>
             <form
               action={async () => {
+                const sure = await askConfirm(
+                  `Delete the layer "${layer.name}"? Its items are kept, but they'll no longer belong to any layer. This can't be undone.`,
+                  { ok: "Delete layer", danger: true }
+                );
+                if (!sure) return;
                 await deleteLayerAction(layer.id);
-              }}
-              onSubmit={(e) => {
-                if (
-                  !confirm(
-                    `Delete the layer "${layer.name}"? Its items are kept, but they'll no longer belong to any layer. This can't be undone.`
-                  )
-                ) {
-                  e.preventDefault();
-                }
               }}
             >
               <button
@@ -2709,16 +2708,12 @@ function TrashPanel({
               {item.created_by === currentUserId && (
                 <form
                   action={async () => {
+                    const sure = await askConfirm(
+                      `Permanently delete "${item.title || "this item"}"? This also removes any uploaded files and cannot be undone.`,
+                      { ok: "Delete for good", danger: true }
+                    );
+                    if (!sure) return;
                     await purgeItemAction(item.id);
-                  }}
-                  onSubmit={(e) => {
-                    if (
-                      !confirm(
-                        `Permanently delete "${item.title || "this item"}"? This also removes any uploaded files and cannot be undone.`
-                      )
-                    ) {
-                      e.preventDefault();
-                    }
                   }}
                 >
                   <button
@@ -4047,9 +4042,10 @@ function ItemDetail({
                   disabled={returning}
                   onClick={async () => {
                     if (
-                      !confirm(
-                        "Return this point to where it was before it was first moved?"
-                      )
+                      !(await askConfirm(
+                        "Return this point to where it was before it was first moved?",
+                        { ok: "Return it" }
+                      ))
                     ) {
                       return;
                     }
@@ -4095,17 +4091,13 @@ function ItemDetail({
 
       <form
         action={async () => {
+          const sure = await askConfirm(
+            `Delete "${item.title || "this item"}"? You can restore it from the Trash panel.`,
+            { ok: "Delete item", danger: true }
+          );
+          if (!sure) return;
           await deleteItemAction(item.id);
           onClose();
-        }}
-        onSubmit={(e) => {
-          if (
-            !confirm(
-              `Delete "${item.title || "this item"}"? You can restore it from the Trash panel.`
-            )
-          ) {
-            e.preventDefault();
-          }
         }}
       >
         <button type="submit" className="text-sm text-red-600 underline">

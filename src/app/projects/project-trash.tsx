@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { askConfirm } from "@/lib/ask-confirm";
 
 type ActionResult = { error?: string; success?: boolean };
 
@@ -70,9 +71,10 @@ export function ProjectTrash({
                 disabled={busy === project.id}
                 onClick={async () => {
                   if (
-                    !confirm(
-                      `Permanently delete "${project.name}"?\n\nThis removes every item, layer, link and thread in it, and the uploaded photographs and recordings with them. It cannot be undone, and nobody can restore it afterwards.\n\nGo ahead?`
-                    )
+                    !(await askConfirm(
+                      `Permanently delete "${project.name}"?\n\nThis removes every item, layer, link and thread in it, and the uploaded photographs and recordings with them. It cannot be undone, and nobody can restore it afterwards.\n\nGo ahead?`,
+                      { ok: "Delete for good", danger: true }
+                    ))
                   ) {
                     return;
                   }

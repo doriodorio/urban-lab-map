@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { gps as exifGps, parse as exifParse } from "exifr";
+import { askConfirm } from "@/lib/ask-confirm";
 
 type Reading = {
   /** [lng, lat] in GeoJSON order. */
@@ -70,9 +71,10 @@ export function PhotoLocation({
         ? `\n\nCheck that this is the right picture: it was taken on ${reading.date}, and this item is dated ${takenOn}.`
         : "";
     if (
-      !confirm(
-        `Move this point to the location in ${from}?\n${lat.toFixed(5)}, ${lng.toFixed(5)}${doubt}`
-      )
+      !(await askConfirm(
+        `Move this point to the location in ${from}?\n${lat.toFixed(5)}, ${lng.toFixed(5)}${doubt}`,
+        { ok: "Move it" }
+      ))
     ) {
       return;
     }

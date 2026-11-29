@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { askConfirm } from "@/lib/ask-confirm";
 import { useActionState } from "react";
 
 type Thread = {
@@ -339,16 +340,12 @@ function ThreadEditor({
 
       <form
         action={async () => {
+          const sure = await askConfirm(
+            `Delete the thread "${thread.name}"? Its items stay on the map; only the tour is removed. This can't be undone.`,
+            { ok: "Delete thread", danger: true }
+          );
+          if (!sure) return;
           await deleteThreadAction(thread.id);
-        }}
-        onSubmit={(e) => {
-          if (
-            !confirm(
-              `Delete the thread "${thread.name}"? Its items stay on the map; only the tour is removed. This can't be undone.`
-            )
-          ) {
-            e.preventDefault();
-          }
         }}
         className="border-t border-rule pt-3"
       >

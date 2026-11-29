@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { askConfirm } from "@/lib/ask-confirm";
 
 type ActionResult = { error?: string; success?: boolean };
 type BoundAction = (
@@ -267,16 +268,12 @@ export function PublishControls({
         </a>
         <form
           action={async () => {
+            const sure = await askConfirm(
+              "Unpublish this map? The existing link stops working immediately. Publishing again creates a new link.",
+              { ok: "Unpublish", danger: true }
+            );
+            if (!sure) return;
             await unpublishAction();
-          }}
-          onSubmit={(e) => {
-            if (
-              !confirm(
-                "Unpublish this map? The existing link stops working immediately. Publishing again creates a new link."
-              )
-            ) {
-              e.preventDefault();
-            }
           }}
         >
           <button type="submit" className="inline-flex min-h-8 items-center px-1 text-sm text-red-600 underline max-md:min-h-11 max-md:px-2">
@@ -334,18 +331,14 @@ export function DeleteProjectButton({
   return (
     <form
       action={async () => {
-        await action();
-      }}
-      onSubmit={(e) => {
         // No longer "cannot be undone" - saying so would be a lie, and would
         // make people hesitate over something that is now recoverable.
-        if (
-          !confirm(
-            "Delete this project?\n\nIt stops being visible and its public link stops working. Any member can restore it from the workspace."
-          )
-        ) {
-          e.preventDefault();
-        }
+        const sure = await askConfirm(
+          "Delete this project?\n\nIt stops being visible and its public link stops working. Any member can restore it from the workspace.",
+          { ok: "Delete project", danger: true }
+        );
+        if (!sure) return;
+        await action();
       }}
     >
       <button
