@@ -3,6 +3,12 @@ import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createItem, createItemLink, deleteItemLink } from "../map-actions";
 import { setItemCanvas, createBoardItem } from "./board-actions";
+import {
+  createFrame,
+  updateFrame,
+  moveFrame,
+  deleteFrame,
+} from "./frame-actions";
 import { Board } from "./board";
 
 /**
@@ -53,7 +59,7 @@ export default async function BoardPage({
     notFound();
   }
 
-  const [itemsResult, layersResult] = await Promise.all([
+  const [itemsResult, layersResult, framesResult] = await Promise.all([
     supabase
       .from("items")
       .select(
@@ -67,12 +73,27 @@ export default async function BoardPage({
       .select("id, name, color")
       .eq("project_id", id)
       .order("created_at"),
+    supabase
+      .from("board_frames")
+      .select("id, name, x, y, w, h")
+      .eq("project_id", id)
+      .order("created_at"),
   ]);
+
+  // The one failure the board opens through: the table not being there yet,
+  // when the code has been deployed ahead of supabase/board_frames.sql. There
+  // are no frames to lose in that case, and the cards should not wait for
+  // them. PostgREST and Postgres each have their own code for it.
+  const noFramesTable = ["PGRST205", "42P01"].includes(
+    framesResult.error?.code ?? ""
+  );
+  const framesError = noFramesTable ? null : framesResult.error;
 
   // A board that silently drops half the cards is worse than one that will
   // not open: the group would rearrange what was left and believe it.
-  if (itemsResult.error || layersResult.error) {
-    const message = (itemsResult.error ?? layersResult.error)?.message ?? "";
+  if (itemsResult.error || layersResult.error || framesError) {
+    const message =
+      (itemsResult.error ?? layersResult.error ?? framesError)?.message ?? "";
     return (
       <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center gap-4 px-6">
         <h1 className="display text-lg">Couldn&apos;t open the board</h1>
@@ -138,6 +159,13 @@ export default async function BoardPage({
       items={items}
       links={links}
       layers={layersResult.data ?? []}
+      frames={noFramesTable ? null : framesResult.data ?? []}
+      frameActions={{
+        create: createFrame,
+        update: updateFrame,
+        move: moveFrame,
+        remove: deleteFrame,
+      }}
       setItemCanvasAction={setItemCanvas}
       createBoardItemAction={createBoardItem}
       createItemAction={createItem}

@@ -11,10 +11,14 @@ import { ProjectBar } from "@/components/project-bar";
 import {
   cardHeight,
   findFreeSpot,
+  FRAME_MIN_HEIGHT,
+  FRAME_MIN_WIDTH,
   DEFAULT_CARD_WIDTH as DEFAULT_WIDTH,
   type Box,
 } from "@/lib/board-layout";
 import type { CanvasSpot } from "./board-actions";
+import { FrameShape, frameLabel, type Frame } from "./frame-layer";
+import { useFrames, type FrameActions } from "./use-frames";
 
 type Media = { url: string; type: string };
 type Item = {
@@ -75,6 +79,8 @@ export function Board({
   items,
   links,
   layers,
+  frames: storedFrames,
+  frameActions,
   setItemCanvasAction,
   createBoardItemAction,
   createItemAction,
@@ -86,6 +92,9 @@ export function Board({
   items: Item[];
   links: ItemLink[];
   layers: Layer[];
+  /** Null when the database has no frames table yet. */
+  frames: Frame[] | null;
+  frameActions: FrameActions;
   setItemCanvasAction: (
     projectId: string,
     itemId: string,
@@ -211,6 +220,31 @@ export function Board({
     [onBoard, spots]
   );
 
+  const frames = useFrames({
+    projectId,
+    frames: storedFrames ?? [],
+    actions: frameActions,
+    scale: view.scale,
+    cardBoxes: () =>
+      onBoard.map((item) => {
+        const spot = spots[item.id];
+        return {
+          id: item.id,
+          spot,
+          box: { x: spot.x, y: spot.y, w: spot.w, h: cardHeight(item, spot.w) },
+        };
+      }),
+    moveCards: (moved) => setOverrides((current) => ({ ...current, ...moved })),
+    forgetCards: (ids) =>
+      setOverrides((current) => {
+        const next = { ...current };
+        for (const id of ids) delete next[id];
+        return next;
+      }),
+    onError: setError,
+  });
+  const [listingFrames, setListingFrames] = useState(false);
+
   /** Screen pixels to board units. */
   const toBoard = useCallback(
     (clientX: number, clientY: number) => {
@@ -263,6 +297,7 @@ export function Board({
     // event, so this never fires for one.
     if (e.button !== 0) return;
     setSelected(null);
+    frames.setSelected(null);
     setConnectingFrom(null);
     panFrom.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -316,6 +351,7 @@ export function Board({
     const spot = spots[id];
     if (!spot) return;
     setSelected(id);
+    frames.setSelected(null);
     dragFrom.current = {
       id,
       pointerX: e.clientX,
@@ -405,6 +441,31 @@ export function Board({
     },
     [toBoard, occupied]
   );
+
+  /** A new frame, in the middle of what is on screen and mostly filling it. */
+  const addFrame = () => {
+    const rect = surface.current?.getBoundingClientRect();
+    if (!rect) return;
+    const centre = toBoard(
+      rect.left + rect.width / 2,
+      rect.top + rect.height / 2
+    );
+    const w = Math.max(
+      FRAME_MIN_WIDTH,
+      Math.round((rect.width * 0.6) / view.scale)
+    );
+    const h = Math.max(
+      FRAME_MIN_HEIGHT,
+      Math.round((rect.height * 0.6) / view.scale)
+    );
+    setSelected(null);
+    void frames.create({
+      x: Math.round(centre.x - w / 2),
+      y: Math.round(centre.y - h / 2),
+      w,
+      h,
+    });
+  };
 
   // --- dropping things onto it --------------------------------------------
   const [dropping, setDropping] = useState(false);
@@ -629,7 +690,7 @@ export function Board({
           where it looks right: the surface pans on any pointer that reaches
           it, so a toolbar sitting in it would drag the board every time
           somebody pressed a button. */}
-      <div className="absolute bottom-3 left-3 z-10 flex items-center gap-1.5 rounded-md border border-rule bg-card p-1.5">
+      <div className="absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-6rem)] flex-wrap items-center gap-1.5 rounded-md border border-rule bg-card p-1.5">
         <button
           type="button"
           onClick={() => setComposing(true)}
@@ -647,6 +708,27 @@ export function Board({
             {offBoard.length}
           </span>
         </button>
+        {storedFrames && (
+          <button
+            type="button"
+            onClick={addFrame}
+            className="press rounded-xl px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
+          >
+            New frame
+          </button>
+        )}
+        {frames.frames.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setListingFrames(true)}
+            className="press rounded-xl px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
+          >
+            Frames
+            <span className="ml-1.5 tabular-nums opacity-60">
+              {frames.frames.length}
+            </span>
+          </button>
+        )}
       </div>
 
       {(error ?? notice) && (
@@ -696,7 +778,7 @@ export function Board({
           backgroundPosition: `${view.x}px ${view.y}px`,
         }}
       >
-        {onBoard.length === 0 && (
+        {onBoard.length === 0 && frames.frames.length === 0 && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
             <p className="display text-[18px]">Nothing on the board yet</p>
             <p className="max-w-sm text-[13px] leading-relaxed text-ink-secondary">
@@ -713,6 +795,30 @@ export function Board({
             transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
           }}
         >
+          {/* Frames first: they are the ground the rest sits on. */}
+          {frames.frames.map((frame) => (
+            <FrameShape
+              key={frame.id}
+              frame={frame}
+              scale={view.scale}
+              selected={frames.selected === frame.id}
+              renaming={frames.renaming === frame.id}
+              connecting={connectingFrom !== null}
+              onPointerDown={(e, mode) => {
+                setSelected(null);
+                frames.onPointerDown(e, frame, mode);
+              }}
+              onPointerMove={frames.onPointerMove}
+              onPointerUp={(e) => void frames.onPointerUp(e)}
+              onStartRename={() => {
+                frames.setSelected(frame.id);
+                frames.setRenaming(frame.id);
+              }}
+              onRename={(name) => void frames.rename(frame, name)}
+              onRemove={() => void frames.remove(frame)}
+            />
+          ))}
+
           {/* Connections under the cards, so a line never covers a thumbnail
               and the cards stay the thing you click. */}
           <svg
@@ -950,6 +1056,33 @@ export function Board({
           </div>
         )}
       </div>
+
+      {listingFrames && (
+        <Sheet title="Frames" onClose={() => setListingFrames(false)}>
+          <ul className="flex flex-col divide-y divide-rule">
+            {/* By where they are, in reading order down the board, since the
+                names are often not enough to tell them apart. */}
+            {[...frames.frames]
+              .sort((a, b) => a.y - b.y || a.x - b.x)
+              .map((frame) => (
+                <li key={frame.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setListingFrames(false);
+                      frameOn([frame]);
+                    }}
+                    className="press block w-full py-2.5 text-left text-[14px]"
+                  >
+                    <span dir="auto" className="block truncate">
+                      {frameLabel(frame)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </Sheet>
+      )}
 
       {picking && (
         <Picker

@@ -17,6 +17,41 @@ export const CARD_HEADER = 44;
 
 export type Box = { x: number; y: number; w: number; h: number };
 
+/** How far from the origin anything on the board may be, in board units. */
+export const BOARD_LIMIT = 100_000;
+
+/** The same minimums supabase/board_frames.sql enforces. */
+export const FRAME_MIN_WIDTH = 200;
+export const FRAME_MIN_HEIGHT = 150;
+
+/**
+ * Is a card in a frame? By its middle, so that a card hanging a little over
+ * the edge still counts and one mostly outside does not.
+ */
+export function holdsCard(frame: Box, card: Box) {
+  const cx = card.x + card.w / 2;
+  const cy = card.y + card.h / 2;
+  return (
+    cx >= frame.x &&
+    cx <= frame.x + frame.w &&
+    cy >= frame.y &&
+    cy <= frame.y + frame.h
+  );
+}
+
+/**
+ * Is one frame inside another? Entirely, unlike a card: two frames that only
+ * overlap are neighbours, and dragging one should not take the other.
+ */
+export function holdsFrame(outer: Box, inner: Box) {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.w <= outer.x + outer.w &&
+    inner.y + inner.h <= outer.y + outer.h
+  );
+}
+
 export type CardLike = {
   body?: string | null;
   attribution?: string | null;
