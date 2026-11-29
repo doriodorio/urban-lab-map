@@ -17,6 +17,7 @@ import {
   updateItemTitle,
   updateItemTags,
   updateItemGeometry,
+  placeAtPhotoLocation,
   createItemLink,
   deleteItemLink,
   setBaseMap,
@@ -126,6 +127,22 @@ export default async function ProjectMapPage({
         .in("item_a", allItemIds)
     : { data: [] };
 
+  // Where moved points started, for putting them back. Asked for on its own:
+  // until supabase/item_original_placement.sql has been run there is no such
+  // table, and the map has to open all the same, only without the button.
+  const { data: originals } = allItemIds.length
+    ? await supabase
+        .from("item_original_placements")
+        .select("item_id, geometry")
+        .in("item_id", allItemIds)
+    : { data: [] };
+  const originalPoints = Object.fromEntries(
+    (originals ?? []).map((o) => [
+      o.item_id as string,
+      (o.geometry as { coordinates: [number, number] }).coordinates,
+    ])
+  );
+
   // auth.users isn't reachable from PostgREST, so creator ids are resolved to
   // emails through the same members RPC the settings page uses. Magic-link
   // auth means an email is the only identity we have - there are no display
@@ -156,6 +173,7 @@ export default async function ProjectMapPage({
       deletedItems={deletedItems ?? []}
       links={links ?? []}
       memberNames={memberNames}
+      originalPoints={originalPoints}
       currentUserId={user.id}
       createLayerAction={createLayer.bind(null, project.id)}
       deleteLayerAction={deleteLayer.bind(null, project.id)}
@@ -171,6 +189,7 @@ export default async function ProjectMapPage({
       updateItemTitleAction={updateItemTitle.bind(null, project.id)}
       updateItemTagsAction={updateItemTags.bind(null, project.id)}
       updateItemGeometryAction={updateItemGeometry.bind(null, project.id)}
+      placeAtPhotoLocationAction={placeAtPhotoLocation.bind(null, project.id)}
       createItemLinkAction={createItemLink.bind(null, project.id)}
       deleteItemLinkAction={deleteItemLink.bind(null, project.id)}
       setBaseMapAction={setBaseMap.bind(null, project.id)}

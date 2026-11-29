@@ -5,6 +5,7 @@ import { useActionState } from "react";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { preparePhoto } from "./photo-import";
+import { PhotoLocation } from "./photo-location";
 import { toVideoEmbed } from "@/lib/embed";
 import {
   IconPoint,
@@ -402,6 +403,7 @@ export function MapEditor({
   deletedItems,
   links,
   memberNames,
+  originalPoints,
   currentUserId,
   createLayerAction,
   deleteLayerAction,
@@ -417,6 +419,7 @@ export function MapEditor({
   updateItemCategoryAction,
   updateItemTagsAction,
   updateItemGeometryAction,
+  placeAtPhotoLocationAction,
   createItemLinkAction,
   deleteItemLinkAction,
   setBaseMapAction,
@@ -428,6 +431,8 @@ export function MapEditor({
   deletedItems: (Item & { deleted_at: string | null })[];
   links: ItemLink[];
   memberNames: Record<string, string>;
+  /** [lng, lat] of each moved point before its first move. */
+  originalPoints: Record<string, [number, number]>;
   currentUserId: string;
   createLayerAction: BoundAction;
   deleteLayerAction: (layerId: string) => Promise<ActionResult>;
@@ -459,6 +464,11 @@ export function MapEditor({
     tags: string[]
   ) => Promise<ActionResult>;
   updateItemGeometryAction: (
+    itemId: string,
+    lng: number,
+    lat: number
+  ) => Promise<ActionResult>;
+  placeAtPhotoLocationAction: (
     itemId: string,
     lng: number,
     lat: number
@@ -617,6 +627,40 @@ export function MapEditor({
       return;
     }
     markersRef.current.get(itemId)?.setLngLat(from);
+  }
+
+  async function returnToOriginal(item: Item) {
+    const original = originalPoints[item.id];
+    if (!original) return;
+    setMoveError(null);
+    // An ordinary move back to those coordinates: the database recognises
+    // them, and restores how the place was known along with them.
+    const result = await updateItemGeometryAction(
+      item.id,
+      original[0],
+      original[1]
+    );
+    if (result.error) {
+      setMoveError(result.error);
+      return;
+    }
+    // "Undo" would now mean leaving the original again.
+    if (lastMove?.itemId === item.id) setLastMove(null);
+    markersRef.current.get(item.id)?.setLngLat(original);
+    mapRef.current?.easeTo({ center: original, duration: 600 });
+  }
+
+  async function placeAtPhoto(item: Item, point: [number, number]) {
+    const result = await placeAtPhotoLocationAction(
+      item.id,
+      point[0],
+      point[1]
+    );
+    if (result.error) return result.error;
+    if (lastMove?.itemId === item.id) setLastMove(null);
+    markersRef.current.get(item.id)?.setLngLat(point);
+    mapRef.current?.easeTo({ center: point, duration: 600 });
+    return null;
   }
 
   const layerColor = (layerId: string | null) =>
@@ -1712,6 +1756,9 @@ export function MapEditor({
             createItemLinkAction={createItemLinkAction}
             deleteItemLinkAction={deleteItemLinkAction}
             onFollowLink={focusItem}
+            originalPoint={originalPoints[selectedItem.id] ?? null}
+            onReturn={() => returnToOriginal(selectedItem)}
+            onPlaceAtPhoto={(point) => placeAtPhoto(selectedItem, point)}
             onMove={() => {
               setMovingItemId(selectedItem.id);
               setSelectedItemId(null);
@@ -3567,6 +3614,9 @@ function ItemDetail({
   deleteItemLinkAction,
   onFollowLink,
   onMove,
+  originalPoint,
+  onReturn,
+  onPlaceAtPhoto,
   onClose,
 }: {
   item: Item;
@@ -3604,8 +3654,12 @@ function ItemDetail({
   deleteItemLinkAction: (linkId: string) => Promise<ActionResult>;
   onFollowLink: (item: Item) => void;
   onMove: () => void;
+  originalPoint: [number, number] | null;
+  onReturn: () => Promise<void>;
+  onPlaceAtPhoto: (point: [number, number]) => Promise<string | null>;
   onClose: () => void;
 }) {
+  const [returning, setReturning] = useState(false);
   const [layerId, setLayerId] = useState(item.layer_id ?? "");
   const [savingLayer, setSavingLayer] = useState(false);
   // "" is the automatic setting - the guess from the item's type. It is a real
@@ -3982,6 +4036,45 @@ function ItemDetail({
             >
               Move on the map
             </button>
+            {originalPoint && (
+              <div className="flex flex-col items-start gap-1">
+                <p className="text-xs text-ink-muted">
+                  Originally at {originalPoint[1].toFixed(5)},{" "}
+                  {originalPoint[0].toFixed(5)}
+                </p>
+                <button
+                  type="button"
+                  disabled={returning}
+                  onClick={async () => {
+                    if (
+                      !confirm(
+                        "Return this point to where it was before it was first moved?"
+                      )
+                    ) {
+                      return;
+                    }
+                    setReturning(true);
+                    await onReturn();
+                    setReturning(false);
+                  }}
+                  className="press rounded-lg border border-rule px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50"
+                >
+                  {returning ? "Returning…" : "Return to original position"}
+                </button>
+              </div>
+            )}
+            {/* "moved" is a point that began where a photo put it. With no
+                saved original - moved before one was kept - the photo is
+                still a record of where that was. */}
+            {!originalPoint && item.located_by === "moved" && (
+              <PhotoLocation
+                imageUrl={
+                  item.media?.find((m) => m.type === "image")?.url ?? null
+                }
+                takenOn={item.date_start}
+                onPlace={onPlaceAtPhoto}
+              />
+            )}
             {canUndoMove && (
               <button
                 onClick={onUndoMove}

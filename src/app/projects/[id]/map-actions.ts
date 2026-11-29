@@ -416,6 +416,55 @@ export async function updateItemGeometry(
   return { success: true };
 }
 
+/**
+ * A moved photograph, put back where its own metadata places it.
+ *
+ * Only for a point marked `moved`, which is one that began with a photo's
+ * location; this is the one way back to the claim of `photo`. The coordinates
+ * are read from the file in the browser.
+ */
+export async function placeAtPhotoLocation(
+  projectId: string,
+  itemId: string,
+  lng: number,
+  lat: number
+): Promise<ActionResult> {
+  if (
+    !Number.isFinite(lng) ||
+    !Number.isFinite(lat) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return { error: "The photo's coordinates are not usable." };
+  }
+
+  const supabase = await createClient();
+  const { error, count } = await supabase
+    .from("items")
+    .update(
+      {
+        geometry: { type: "Point", coordinates: [lng, lat] },
+        located_by: "photo",
+      },
+      { count: "exact" }
+    )
+    .eq("id", itemId)
+    .eq("project_id", projectId)
+    .eq("located_by", "moved")
+    .eq("geometry->>type", "Point")
+    .is("deleted_at", null);
+
+  if (error) return { error: error.message };
+  if (!count) {
+    return { error: "This item is not a moved photo point in this project." };
+  }
+
+  revalidatePath(`/projects/${projectId}`);
+  return { success: true };
+}
+
 export async function updateItemTags(
   projectId: string,
   itemId: string,
