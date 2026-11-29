@@ -55,6 +55,16 @@ export function IconConnect(props: IconProps) {
   );
 }
 
+/** Rewrite what this says. */
+export function IconEdit(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 20h4L19 9a2.83 2.83 0 0 0-4-4L4 16v4Z" />
+      <path d="m13.5 6.5 4 4" />
+    </Svg>
+  );
+}
+
 /**
  * A pin: a point on the map.
  *

@@ -5,6 +5,7 @@ import { createItem, createItemLink, deleteItemLink } from "../map-actions";
 import {
   setItemCanvas,
   setItemColor,
+  updateItemDetails,
   createBoardItem,
 } from "./board-actions";
 import {
@@ -68,7 +69,7 @@ export default async function BoardPage({
       supabase
         .from("items")
         .select(
-          "id, title, type, body, attribution, media, canvas, layer_id, geometry, located_by"
+          "id, title, type, body, attribution, media, canvas, layer_id, geometry, located_by, tags, date_start, category, created_by"
         )
         .eq("project_id", id)
         .is("deleted_at", null)
@@ -176,11 +177,31 @@ export default async function BoardPage({
       ])
     : [{ data: [] }, { data: [] }];
 
-  const links = [
+  // Every link touching a card, for the card's own list of what it is linked
+  // to; the lines drawn are the ones with both ends here.
+  const cardLinks = [
     ...new Map(
       [...(fromRows.data ?? []), ...(toRows.data ?? [])].map((l) => [l.id, l])
     ).values(),
-  ].filter((l) => here.has(l.item_a) && here.has(l.item_b));
+  ];
+  const links = cardLinks.filter(
+    (l) => here.has(l.item_a) && here.has(l.item_b)
+  );
+
+  // Who added each item, as the map names them. Not worth refusing the board
+  // over: if this fails, the card leaves the line out.
+  const { data: members } = (await supabase.rpc("get_project_members", {
+    p_project_id: id,
+  })) as {
+    data:
+      | { user_id: string; email: string; display_name: string | null }[]
+      | null;
+  };
+  const memberNames = members
+    ? Object.fromEntries(
+        members.map((m) => [m.user_id, m.display_name || m.email])
+      )
+    : null;
 
   return (
     <Board
@@ -188,6 +209,7 @@ export default async function BoardPage({
       projectName={project.name}
       items={items}
       links={links}
+      cardLinks={cardLinks}
       layers={layersResult.data ?? []}
       frames={noFramesTable ? null : framesResult.data ?? []}
       frameActions={{
@@ -198,6 +220,8 @@ export default async function BoardPage({
       }}
       setItemCanvasAction={setItemCanvas}
       setItemColorAction={noColorColumn ? null : setItemColor}
+      updateItemDetailsAction={updateItemDetails}
+      memberNames={memberNames}
       createBoardItemAction={createBoardItem}
       createItemAction={createItem}
       createItemLinkAction={createItemLink}

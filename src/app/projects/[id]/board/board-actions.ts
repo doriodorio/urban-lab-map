@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { CATEGORIES } from "@/lib/categories";
+import { readHttpUrl } from "@/lib/http-url";
 import { placeConnected } from "./place-connected";
 
 type ActionResult = { error?: string; success?: boolean };
@@ -146,6 +148,140 @@ export async function setItemColor(
   }
 
   revalidatePath(`/projects/${projectId}/board`);
+  return { success: true };
+}
+
+/**
+ * An item's details, rewritten from its card.
+ *
+ * Only the fields sent are written. Two people can have the same card open,
+ * and the one who fixes a title should not put back the text as it was before
+ * the other rewrote it. Within one field the last save wins. Links are sent as
+ * what to add and what to remove, for the same reason.
+ */
+export async function updateItemDetails(
+  projectId: string,
+  itemId: string,
+  change: {
+    title?: string;
+    body?: string;
+    attribution?: string;
+    layerId?: string | null;
+    category?: string | null;
+    dateStart?: string | null;
+    tags?: string[];
+    addLinks?: string[];
+    removeLinks?: string[];
+  }
+): Promise<ActionResult> {
+  const values: Record<string, unknown> = {};
+  if (change.title !== undefined) {
+    const title = change.title.trim();
+    if (!title) return { error: "A card needs a title." };
+    values.title = title;
+  }
+  if (change.body !== undefined) values.body = change.body.trim() || null;
+  if (change.attribution !== undefined) {
+    values.attribution = change.attribution.trim() || null;
+  }
+  if (change.category !== undefined) {
+    if (
+      change.category !== null &&
+      !CATEGORIES.some((c) => c.id === change.category)
+    ) {
+      return { error: "Unknown category." };
+    }
+    values.category = change.category;
+  }
+  if (change.dateStart !== undefined) {
+    if (
+      change.dateStart !== null &&
+      !/^\d{4}-\d{2}-\d{2}$/.test(change.dateStart)
+    ) {
+      return { error: "That isn't a date." };
+    }
+    values.date_start = change.dateStart;
+  }
+  if (change.tags !== undefined) {
+    values.tags = change.tags.map((t) => t.trim()).filter(Boolean);
+  }
+
+  const adding: string[] = [];
+  for (const raw of change.addLinks ?? []) {
+    const link = readHttpUrl(raw);
+    if ("error" in link) return link;
+    adding.push(link.url);
+  }
+  const removing = new Set(change.removeLinks ?? []);
+
+  const supabase = await createClient();
+
+  if (change.layerId !== undefined) {
+    // The id arrives from the client, and another project's layer would be
+    // accepted by the foreign key.
+    if (change.layerId !== null) {
+      const { data: layer, error } = await supabase
+        .from("layers")
+        .select("id")
+        .eq("id", change.layerId)
+        .eq("project_id", projectId)
+        .maybeSingle();
+      if (error) return { error: error.message };
+      if (!layer) return { error: "That layer is no longer in this project." };
+    }
+    values.layer_id = change.layerId;
+  }
+
+  if (adding.length || removing.size) {
+    const { data: item, error } = await supabase
+      .from("items")
+      .select("type, media")
+      .eq("id", itemId)
+      .eq("project_id", projectId)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (error) return { error: error.message };
+    if (!item) {
+      return { error: "That item is not in this project, or is in the trash." };
+    }
+
+    const media = (item.media ?? []) as { url: string; type: string }[];
+    // The address a link or video item was made from is the item itself, and
+    // only its owner changes it. See updateItemUrl.
+    const primary =
+      item.type === "link" || item.type === "video"
+        ? media.find((m) => m.type === "embed")
+        : undefined;
+    const kept = media.filter(
+      (m) => m === primary || m.type !== "embed" || !removing.has(m.url)
+    );
+    for (const url of adding) {
+      if (!kept.some((m) => m.type === "embed" && m.url === url)) {
+        kept.push({ url, type: "embed" });
+      }
+    }
+    values.media = kept;
+  }
+
+  if (!Object.keys(values).length) return { success: true };
+
+  const { error, count } = await supabase
+    .from("items")
+    .update(
+      { ...values, updated_at: new Date().toISOString() },
+      { count: "exact" }
+    )
+    .eq("id", itemId)
+    .eq("project_id", projectId)
+    .is("deleted_at", null);
+
+  if (error) return { error: error.message };
+  if (!count) {
+    return { error: "That item is not in this project, or is in the trash." };
+  }
+
+  revalidatePath(`/projects/${projectId}/board`);
+  revalidatePath(`/projects/${projectId}`);
   return { success: true };
 }
 

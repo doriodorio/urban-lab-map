@@ -6,7 +6,7 @@ import Link from "next/link";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { preparePhoto } from "./photo-import";
-import { toVideoEmbed, linkHost } from "@/lib/embed";
+import { toVideoEmbed } from "@/lib/embed";
 import {
   IconPoint,
   IconHere,
@@ -15,6 +15,7 @@ import {
   IconRegion,
 } from "@/components/icons";
 import { ProjectBar } from "@/components/project-bar";
+import { LinkPreview } from "@/components/link-preview";
 import {
   CATEGORIES,
   defaultCategory,
@@ -2067,7 +2068,7 @@ function EmbeddedLink({
 
   return (
     <div className="group/link flex flex-col gap-1">
-      <EmbeddedLinkBody url={url} />
+      <LinkPreview url={url} />
       {onSave && (
         <button
           type="button"
@@ -2122,44 +2123,6 @@ function ItemImage({ url, alt }: { url: string; alt: string }) {
         {copied ? "Copied" : "Copy address"}
       </button>
     </div>
-  );
-}
-
-function EmbeddedLinkBody({ url }: { url: string }) {
-  const embed = toVideoEmbed(url);
-
-  if (embed) {
-    return (
-      <div className="overflow-hidden rounded-xl bg-black/5">
-        <iframe
-          src={embed}
-          title="Embedded video"
-          allow="accelerometer; clipboard-write; encrypted-media; picture-in-picture"
-          referrerPolicy="strict-origin-when-cross-origin"
-          allowFullScreen
-          className="aspect-video w-full border-0"
-        />
-      </div>
-    );
-  }
-
-  const host = linkHost(url);
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer noopener"
-      className="press flex flex-col gap-0.5 rounded-lg border border-rule bg-card px-2.5 py-2 hover:border-ink-muted"
-    >
-      {host && (
-        <span className="label">
-          {host}
-        </span>
-      )}
-      <span className="break-all text-[13px] text-blue-600 underline">
-        {url}
-      </span>
-    </a>
   );
 }
 
@@ -3502,7 +3465,11 @@ function ItemDetail({
             key={i}
             url={m.url}
             onSave={
-              item.created_by && item.created_by === currentUserId
+              // Only the address the item was made from, not links added
+              // beside it.
+              i === item.media?.findIndex((x) => x.type === "embed") &&
+              item.created_by &&
+              item.created_by === currentUserId
                 ? async (next) => {
                     const result = await updateItemUrlAction(item.id, next);
                     return result?.error ?? null;

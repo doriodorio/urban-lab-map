@@ -6,7 +6,12 @@ import { useRouter } from "next/navigation";
 import { TYPE_OPTIONS } from "@/lib/item-types";
 import { preparePhoto } from "../photo-import";
 import { linkHost } from "@/lib/embed";
-import { IconConnect, IconOnMap, IconOffBoard } from "@/components/icons";
+import {
+  IconConnect,
+  IconEdit,
+  IconOnMap,
+  IconOffBoard,
+} from "@/components/icons";
 import { ProjectBar } from "@/components/project-bar";
 import {
   cardHeight,
@@ -18,6 +23,7 @@ import {
 } from "@/lib/board-layout";
 import type { CanvasSpot } from "./board-actions";
 import { ColorRow, headerTint } from "./card-color";
+import { CardEditor, type DetailsChange } from "./card-editor";
 import { FrameShape, frameLabel, type Frame } from "./frame-layer";
 import { useFrames, type FrameActions } from "./use-frames";
 
@@ -34,6 +40,10 @@ type Item = {
   geometry: unknown | null;
   located_by: string | null;
   color: string | null;
+  tags: string[] | null;
+  date_start: string | null;
+  category: string | null;
+  created_by: string | null;
 };
 type ItemLink = {
   id: string;
@@ -80,11 +90,14 @@ export function Board({
   projectName,
   items,
   links,
+  cardLinks,
+  memberNames,
   layers,
   frames: storedFrames,
   frameActions,
   setItemCanvasAction,
   setItemColorAction,
+  updateItemDetailsAction,
   createBoardItemAction,
   createItemAction,
   createItemLinkAction,
@@ -94,6 +107,10 @@ export function Board({
   projectName: string;
   items: Item[];
   links: ItemLink[];
+  /** As `links`, and also those whose other end is not on the board. */
+  cardLinks: ItemLink[];
+  /** Null when the members could not be read. */
+  memberNames: Record<string, string> | null;
   layers: Layer[];
   /** Null when the database has no frames table yet. */
   frames: Frame[] | null;
@@ -116,6 +133,11 @@ export function Board({
         color: string | null
       ) => Promise<Result>)
     | null;
+  updateItemDetailsAction: (
+    projectId: string,
+    itemId: string,
+    change: DetailsChange
+  ) => Promise<Result>;
   createBoardItemAction: (
     projectId: string,
     input: {
@@ -221,6 +243,9 @@ export function Board({
     }
     router.refresh();
   };
+
+  /** The card opened for reading and rewriting. */
+  const [editing, setEditing] = useState<string | null>(null);
 
   /**
    * Escape gets out of drawing a connection.
@@ -449,6 +474,37 @@ export function Board({
     const result = await createItemLinkAction(projectId, fromId, toId, null);
     if (result.error) setError(result.error);
     else router.refresh();
+  };
+
+  const edited = editing ? byId.get(editing) : undefined;
+
+  /** What the opened card is linked to, whether or not that is on the board. */
+  const connections = edited
+    ? cardLinks.flatMap((link) => {
+        if (link.item_a !== edited.id && link.item_b !== edited.id) return [];
+        const other = byId.get(
+          link.item_a === edited.id ? link.item_b : link.item_a
+        );
+        // An item in the trash keeps its links, and is not listed.
+        return other
+          ? [
+              {
+                linkId: link.id,
+                otherId: other.id,
+                title: other.title || "Untitled",
+                note: link.note,
+              },
+            ]
+          : [];
+      })
+    : [];
+
+  const saveDetails = async (itemId: string, change: DetailsChange) => {
+    const result = await updateItemDetailsAction(projectId, itemId, change);
+    if (result.error) return result.error;
+    setEditing(null);
+    router.refresh();
+    return null;
   };
 
   const removeLink = async (linkId: string) => {
@@ -945,6 +1001,13 @@ export function Board({
                 }}
                 onPointerMove={onCardPointerMove}
                 onPointerUp={onCardPointerUp}
+                onDoubleClick={(e) => {
+                  // Two quick presses on a button or a swatch are not a
+                  // request to open the card.
+                  const on = e.target as HTMLElement;
+                  if (on.closest("button, a, [data-no-open]")) return;
+                  if (!connectingFrom) setEditing(item.id);
+                }}
                 className={`absolute flex cursor-grab flex-col overflow-hidden rounded-xl border bg-card shadow-sm active:cursor-grabbing ${
                   isSelected ? "border-ink" : "border-rule"
                 } ${connectingFrom && connectingFrom !== item.id ? "ring-2 ring-ink/20" : ""}`}
@@ -1035,6 +1098,18 @@ export function Board({
                      and on a board the material is supposed to be the loud
                      thing. The words survive in `title` and `aria-label`. */
                   <div className="flex items-center gap-0.5 border-t border-rule px-1.5 py-1">
+                    {/* Double-clicking the card does the same, which a
+                        finger and a first-time visitor would not guess. */}
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => setEditing(item.id)}
+                      className="press grid size-7 place-items-center rounded-md text-ink-secondary hover:bg-paper hover:text-ink"
+                      title="Open and edit (or double-click the card)"
+                      aria-label="Open and edit"
+                    >
+                      <IconEdit />
+                    </button>
                     <button
                       type="button"
                       onPointerDown={(e) => e.stopPropagation()}
@@ -1106,6 +1181,7 @@ export function Board({
                 {/* Resize handle. Bottom right, where every other tool puts
                     it, and it only widens: the height follows the content. */}
                 <div
+                  data-no-open=""
                   onPointerDown={(e) => onCardPointerDown(e, item.id, "resize")}
                   onPointerMove={onCardPointerMove}
                   onPointerUp={onCardPointerUp}
@@ -1174,6 +1250,57 @@ export function Board({
           items={offBoard}
           onPick={(id) => void pullIn(id)}
           onClose={() => setPicking(false)}
+        />
+      )}
+
+      {edited && (
+        <CardEditor
+          key={edited.id}
+          projectId={projectId}
+          item={edited}
+          kind={typeLabel(edited.type)}
+          layers={layers}
+          addedBy={
+            memberNames
+              ? edited.created_by
+                ? `Added by ${memberNames[edited.created_by] ?? "a former member"}`
+                : "Added before authorship was recorded"
+              : null
+          }
+          onMap={edited.geometry !== null}
+          connections={connections}
+          candidates={items
+            .filter(
+              (i) =>
+                i.id !== edited.id &&
+                !connections.some((c) => c.otherId === i.id)
+            )
+            .map((i) => ({
+              id: i.id,
+              title: i.title || "Untitled",
+              text: [i.title, i.body, i.attribution, ...(i.tags ?? [])]
+                .filter(Boolean)
+                .join(" "),
+            }))}
+          onSave={(change) => saveDetails(edited.id, change)}
+          onConnect={async (otherId, note) => {
+            const result = await createItemLinkAction(
+              projectId,
+              edited.id,
+              otherId,
+              note
+            );
+            if (result.error) return result.error;
+            router.refresh();
+            return null;
+          }}
+          onDisconnect={async (linkId) => {
+            const result = await deleteItemLinkAction(projectId, linkId);
+            if (result.error) return result.error;
+            router.refresh();
+            return null;
+          }}
+          onClose={() => setEditing(null)}
         />
       )}
 
