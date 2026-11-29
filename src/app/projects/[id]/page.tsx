@@ -128,7 +128,7 @@ export default async function ProjectMapPage({
     : { data: [] };
 
   // Where moved points started, for putting them back. Asked for on its own:
-  // until supabase/item_original_placement.sql has been run there is no such
+  // until item_original_placement.sql has been run there is no such
   // table, and the map has to open all the same, only without the button.
   const { data: originals } = allItemIds.length
     ? await supabase
