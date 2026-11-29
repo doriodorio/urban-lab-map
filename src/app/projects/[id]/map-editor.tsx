@@ -15,6 +15,8 @@ import {
 } from "@/components/icons";
 import { ProjectBar } from "@/components/project-bar";
 import { LinkPreview } from "@/components/link-preview";
+import { ItemPopup } from "@/components/item-popup";
+import { TypeIcon } from "@/components/type-icon";
 import {
   CATEGORIES,
   defaultCategory,
@@ -243,11 +245,14 @@ function isVisible(
   item: Item,
   hiddenLayerIds: Set<string>,
   activeTags: Set<string>,
+  activeTypes: Set<string>,
   dateFrom: string | null,
   dateTo: string | null,
   query: string
 ) {
   if (hiddenLayerIds.has(item.layer_id ?? "unassigned")) return false;
+  // None pressed means every type, as with the tags.
+  if (activeTypes.size > 0 && !activeTypes.has(item.type)) return false;
   if (activeTags.size > 0 && !(item.tags ?? []).some((t) => activeTags.has(t))) {
     return false;
   }
@@ -500,6 +505,7 @@ export function MapEditor({
   // `layers` would only run once and leave every new layer switched off.
   const [hiddenLayerIds, setHiddenLayerIds] = useState<Set<string>>(new Set());
   const [activeTags, setActiveTags] = useState<Set<string>>(new Set());
+  const [activeTypes, setActiveTypes] = useState<Set<string>>(new Set());
   const [dateFrom, setDateFrom] = useState<string | null>(null);
   const [dateTo, setDateTo] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -530,6 +536,10 @@ export function MapEditor({
   // panel wouldn't show up on reopening it.
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const selectedItem = items.find((i) => i.id === selectedItemId) ?? null;
+  // The point being moved. Asked for from its window, which then has to get
+  // out of the way: the map cannot be reached while it is open.
+  const [movingItemId, setMovingItemId] = useState<string | null>(null);
+  const movingItem = items.find((i) => i.id === movingItemId) ?? null;
   // Below md the side panel cannot stand beside the map - it is 384px wide on
   // a 375px screen - so it becomes a sheet over the map, closed by default.
   //
@@ -539,14 +549,7 @@ export function MapEditor({
   // result appears in a panel that is off-screen.
   const [sheetOpen, setSheetOpen] = useState(false);
   const sheetShown =
-    sheetOpen || Boolean(selectedItem || pendingGeometry || composingSource);
-  const sheetRef = useRef<HTMLElement | null>(null);
-  // Opening on the item is not enough on its own: the sheet keeps however far
-  // it was scrolled, so a group that had been down in the layer list would
-  // tap a marker and still be looking at the layer list.
-  useEffect(() => {
-    if (selectedItemId) sheetRef.current?.scrollTo({ top: 0 });
-  }, [selectedItemId]);
+    sheetOpen || Boolean(pendingGeometry || composingSource);
   const [panel, setPanel] = useState<
     "layers" | "filters" | "import" | "basemap" | "trash" | null
   >("layers");
@@ -630,7 +633,15 @@ export function MapEditor({
   // Everything currently passing the layer, tag, date and search filters.
   // Declared here because the map effects below read it, not just the panels.
   const visibleItems = items.filter((i) =>
-    isVisible(i, hiddenLayerIds, activeTags, dateFrom, dateTo, query)
+    isVisible(
+      i,
+      hiddenLayerIds,
+      activeTags,
+      activeTypes,
+      dateFrom,
+      dateTo,
+      query
+    )
   );
 
   // Initialize map once.
@@ -970,7 +981,7 @@ export function MapEditor({
     }
 
     for (const item of pointItems) {
-      const visible = isVisible(item, hiddenLayerIds, activeTags, dateFrom, dateTo, query);
+      const visible = isVisible(item, hiddenLayerIds, activeTags, activeTypes, dateFrom, dateTo, query);
       let marker = markersRef.current.get(item.id);
 
       if (!marker) {
@@ -1010,14 +1021,15 @@ export function MapEditor({
       });
       el.style.display = visible ? "block" : "none";
 
-      // Only the selected item can be dragged. Leaving every marker draggable
-      // makes it far too easy to nudge someone else's item while panning, and
-      // a moved item has no trace of where it used to be.
-      const selected = item.id === selectedItemId;
-      marker.setDraggable(selected);
-      el.style.cursor = selected ? "move" : "pointer";
-      el.style.outline = selected ? "2px solid #111" : "";
-      el.style.outlineOffset = selected ? "2px" : "";
+      // Only the item being moved can be dragged. Leaving every marker
+      // draggable makes it far too easy to nudge someone else's item while
+      // panning, and a moved item has no trace of where it used to be.
+      const moving = item.id === movingItemId;
+      const marked = moving || item.id === selectedItemId;
+      marker.setDraggable(moving);
+      el.style.cursor = moving ? "move" : "pointer";
+      el.style.outline = marked ? "2px solid #111" : "";
+      el.style.outlineOffset = marked ? "2px" : "";
 
       // Keep the marker in step with the stored position: after a drag the
       // server round-trip returns fresh coordinates, and on a failed save
@@ -1029,7 +1041,7 @@ export function MapEditor({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, hiddenLayerIds, activeTags, dateFrom, dateTo, query, layers, selectedItemId, previewMode]);
+  }, [items, hiddenLayerIds, activeTags, activeTypes, dateFrom, dateTo, query, layers, selectedItemId, movingItemId, previewMode]);
 
   // The project perimeter, drawn from every item rather than the filtered set:
   // it is the extent of the project, not of whatever the filters leave showing.
@@ -1117,7 +1129,7 @@ export function MapEditor({
       const polyFeatures: GeoJSON.Feature[] = [];
 
       for (const item of items) {
-        const visible = isVisible(item, hiddenLayerIds, activeTags, dateFrom, dateTo, query);
+        const visible = isVisible(item, hiddenLayerIds, activeTags, activeTypes, dateFrom, dateTo, query);
         if (!visible) continue;
 
         const geometry = item.geometry;
@@ -1145,7 +1157,7 @@ export function MapEditor({
 
     return whenStyleReady(map, update);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, hiddenLayerIds, activeTags, dateFrom, dateTo, query, layers, styleEpoch]);
+  }, [items, hiddenLayerIds, activeTags, activeTypes, dateFrom, dateTo, query, layers, styleEpoch]);
 
   // Marker for a pending new Point item.
   useEffect(() => {
@@ -1179,14 +1191,27 @@ export function MapEditor({
 
   // Select an item and bring it into view - used by search results and by
   // following a link, where the target is often off-screen.
+  function focusPoint(item: Item) {
+    if (item.geometry) {
+      mapRef.current?.easeTo({ center: centroid(item.geometry), duration: 600 });
+    }
+  }
+
   function focusItem(item: Item) {
     setSelectedItemId(item.id);
     // An item in the margin column is always on screen already - it is
     // pinned to the perimeter's corner, not to the ground - so there is
     // nowhere to move the camera to.
-    if (item.geometry) {
-      mapRef.current?.easeTo({ center: centroid(item.geometry), duration: 600 });
-    }
+    focusPoint(item);
+  }
+
+  function toggleType(type: string) {
+    setActiveTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
   }
 
   function toggleTag(tag: string) {
@@ -1350,6 +1375,38 @@ export function MapEditor({
           ref={bottomToolsRef}
           className="absolute bottom-3 left-3 right-3 z-10 flex flex-col items-start gap-2 pointer-events-none max-md:bottom-12 [&>*]:pointer-events-auto"
         >
+          {movingItem && !selectedItem && (
+            <div className="step-forward flex max-w-full flex-wrap items-center gap-2 rounded-md border border-rule bg-card p-1.5 pl-3">
+              <p className="min-w-0 text-[13px]">
+                Drag the marked point to move{" "}
+                <bdi className="font-medium">
+                  {movingItem.title || "Untitled"}
+                </bdi>
+              </p>
+              {lastMove?.itemId === movingItem.id && (
+                <button
+                  type="button"
+                  onClick={undoMove}
+                  className="press rounded-xl px-3 py-1.5 text-[13px] text-ink-secondary underline hover:text-ink"
+                >
+                  Undo move
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMovingItemId(null)}
+                className="press rounded-xl bg-ink px-3.5 py-1.5 text-[13px] font-medium text-white"
+              >
+                Done
+              </button>
+              {moveError && (
+                <p role="alert" className="w-full text-[12px] text-red-600">
+                  {moveError}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Finish/Cancel appear above the tools, anchored to them, so the
               choice shows up next to the thing that raised it. */}
           {(drawMode === "line" || drawMode === "polygon") &&
@@ -1459,18 +1516,15 @@ export function MapEditor({
           of panel and 375px of screen cannot both exist. The map keeps its
           full width underneath either way. */}
       {/* Below md the children are reordered rather than rewritten: whatever
-          the last tap produced - the item behind a marker, the form behind a
-          dropped point - comes first, and the search, the tabs and the panels
-          follow it.
+          the last tap produced - the form behind a dropped point - comes
+          first, and the search, the tabs and the panels follow it.
 
           Written in the order a laptop wants, where the panel stands beside
           the map and all of it is on screen at once. On a phone the sheet is
-          68dvh and the panels are tall, so the same order put the item panel
-          at y=708 of 812 - a strip a hundred pixels high at the bottom edge,
-          with five hundred more below the fold. Tapping a photograph on the
-          map answered with the layer list. */}
+          68dvh and the panels are tall, so the same order put what the tap
+          opened at y=708 of 812 - a strip a hundred pixels high at the bottom
+          edge, with five hundred more below the fold. */}
       <aside
-        ref={sheetRef}
         className={`flex flex-col overflow-y-auto border-rule bg-card transition-transform duration-200 max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[68dvh] max-md:rounded-t-xl max-md:border-t max-md:shadow-[0_-8px_24px_rgba(0,0,0,0.14)] md:w-96 md:border-l ${
           sheetShown
             ? ""
@@ -1500,6 +1554,8 @@ export function MapEditor({
           results={visibleItems}
           totalCount={items.length}
           onSelectResult={focusItem}
+          // The Filters tab lists the same matches just below.
+          showResults={panel !== "filters"}
         />
 
         <div className="sticky top-0 z-10 flex border-b border-rule bg-card max-md:top-10">
@@ -1549,6 +1605,20 @@ export function MapEditor({
         {panel === "filters" && (
           <FiltersPanel
             items={items}
+            results={visibleItems}
+            layerColor={layerColor}
+            query={query}
+            onSelect={focusItem}
+            onClear={() => {
+              setQuery("");
+              setActiveTags(new Set());
+              setActiveTypes(new Set());
+              setDateFrom(null);
+              setDateTo(null);
+              setHiddenLayerIds(new Set());
+            }}
+            activeTypes={activeTypes}
+            onToggleType={toggleType}
             activeTags={activeTags}
             onToggleTag={toggleTag}
             dateFrom={dateFrom}
@@ -1609,11 +1679,20 @@ export function MapEditor({
           />
         )}
 
-        {selectedItem && (
+      </aside>
+
+      {selectedItem && (
+        <ItemPopup
+          label={selectedItem.title || "Untitled"}
+          onClose={() => {
+            setSelectedItemId(null);
+            setMovingItemId(null);
+          }}
+        >
           <ItemDetail
-            // Remount per item: the panel seeds its layer/tag inputs from
+            // Remount per item: the details seed their layer/tag inputs from
             // props in useState initializers, which would otherwise carry the
-            // previous item's values over when switching between markers.
+            // previous item's values over when following a link.
             key={selectedItem.id}
             item={selectedItem}
             layers={layers}
@@ -1633,10 +1712,19 @@ export function MapEditor({
             createItemLinkAction={createItemLinkAction}
             deleteItemLinkAction={deleteItemLinkAction}
             onFollowLink={focusItem}
-            onClose={() => setSelectedItemId(null)}
+            onMove={() => {
+              setMovingItemId(selectedItem.id);
+              setSelectedItemId(null);
+              setSheetOpen(false);
+              focusPoint(selectedItem);
+            }}
+            onClose={() => {
+              setSelectedItemId(null);
+              setMovingItemId(null);
+            }}
           />
-        )}
-      </aside>
+        </ItemPopup>
+      )}
     </div>
   );
 }
@@ -2018,15 +2106,17 @@ function EditableTitle({
   }
 
   return (
-    <div className="group/title flex items-start gap-2">
-      <h3 className="display flex-1 text-[18px] leading-[1.15]">{title}</h3>
+    <div className="flex items-start gap-2">
+      <h3 dir="auto" className="display flex-1 text-[22px] leading-[1.2]">
+        {title}
+      </h3>
       <button
         type="button"
         onClick={() => {
           setDraft(title);
           setEditing(true);
         }}
-        className="press label mt-1 shrink-0 opacity-0 transition-opacity hover:text-ink focus:opacity-100 group-hover/title:opacity-100"
+        className="press label mt-1.5 shrink-0 hover:text-ink"
       >
         Rename
       </button>
@@ -2106,7 +2196,7 @@ function EmbeddedLink({
   }
 
   return (
-    <div className="group/link flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <LinkPreview url={url} />
       {onSave && (
         <button
@@ -2115,7 +2205,7 @@ function EmbeddedLink({
             setDraft(url);
             setEditing(true);
           }}
-          className="press label self-start opacity-0 transition-opacity hover:text-ink focus:opacity-100 group-hover/link:opacity-100"
+          className="press label self-start hover:text-ink"
         >
           Change link
         </button>
@@ -2141,7 +2231,9 @@ function ItemImage({ url, alt }: { url: string; alt: string }) {
         src={url}
         alt={alt}
         draggable={false}
-        className="w-full rounded-md border border-rule"
+        // Capped by the window's height, so that a portrait photograph does
+        // not push its own text out of sight.
+        className="max-h-[48dvh] w-full rounded-md border border-rule object-contain"
       />
       <button
         type="button"
@@ -2247,12 +2339,14 @@ function SearchBox({
   results,
   totalCount,
   onSelectResult,
+  showResults,
 }: {
   query: string;
   onQueryChange: (v: string) => void;
   results: Item[];
   totalCount: number;
   onSelectResult: (item: Item) => void;
+  showResults: boolean;
 }) {
   return (
     <div className="flex flex-col gap-2 border-b border-rule p-3">
@@ -2268,7 +2362,7 @@ function SearchBox({
 
       {/* Only takes up space once there's something to show - an always-open
           result list would push the panels below it off-screen. */}
-      {query && (
+      {query && showResults && (
         <>
           <p className="text-xs text-ink-muted">
             {results.length} of {totalCount} shown on the map
@@ -2596,86 +2690,245 @@ function TrashPanel({
   );
 }
 
+/**
+ * Everything in the project, and the means of narrowing it.
+ *
+ * The list starts whole and shrinks as filters are applied, matching what the
+ * map is showing. The controls are kept short so that it starts in sight.
+ */
 function FiltersPanel({
   items,
+  results,
+  layerColor,
+  query,
+  activeTypes,
+  onToggleType,
   activeTags,
   onToggleTag,
   dateFrom,
   dateTo,
   onDateFromChange,
   onDateToChange,
+  onSelect,
+  onClear,
 }: {
   items: Item[];
+  /** What passes the layers, tags, dates and search, as on the map. */
+  results: Item[];
+  layerColor: (layerId: string | null) => string;
+  query: string;
+  activeTypes: Set<string>;
+  onToggleType: (type: string) => void;
   activeTags: Set<string>;
   onToggleTag: (tag: string) => void;
   dateFrom: string | null;
   dateTo: string | null;
   onDateFromChange: (v: string | null) => void;
   onDateToChange: (v: string | null) => void;
+  onSelect: (item: Item) => void;
+  onClear: () => void;
 }) {
   const allTags = Array.from(
     new Set(items.flatMap((i) => i.tags ?? []))
   ).sort();
+  // Only the types the project holds, in the order the new-item form offers
+  // them: a button that could only ever empty the list is no use. Anything the
+  // form no longer offers follows under its stored name.
+  const typeCounts = new Map<string, number>();
+  for (const item of items) {
+    typeCounts.set(item.type, (typeCounts.get(item.type) ?? 0) + 1);
+  }
+  const known: string[] = TYPE_OPTIONS.map((t) => t.value);
+  const types = [
+    ...known.filter((t) => typeCounts.has(t)),
+    ...[...typeCounts.keys()].filter((t) => !known.includes(t)),
+  ];
+  const typeName = (type: string) =>
+    TYPE_OPTIONS.find((t) => t.value === type)?.label ?? type;
+  // A hidden layer narrows the list too, so it counts as a filter even though
+  // it is switched in another tab.
+  const narrowed =
+    results.length < items.length ||
+    Boolean(
+      query || activeTypes.size || activeTags.size || dateFrom || dateTo
+    );
 
   return (
-    <div className="flex flex-col gap-5 p-4">
-      <div className="flex flex-col gap-2">
-        <p className="label">
-          Tags
-        </p>
-        {allTags.length === 0 && (
+    <div className="flex flex-col gap-4 p-4">
+      {types.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <p className="label">Type</p>
+          <ul className="flex flex-wrap gap-1.5">
+            {types.map((type) => {
+              const name = typeName(type);
+              return (
+                <li key={type}>
+                  {/* The name is in the tooltip and in what a screen reader
+                      says; the count stays on show. */}
+                  <button
+                    type="button"
+                    title={name}
+                    aria-label={`${name} (${typeCounts.get(type)})`}
+                    aria-pressed={activeTypes.has(type)}
+                    onClick={() => onToggleType(type)}
+                    className={`press flex h-9 items-center gap-1.5 rounded-lg border px-2.5 max-md:h-11 ${
+                      activeTypes.has(type)
+                        ? "border-ink bg-ink text-white"
+                        : "border-rule text-ink-secondary hover:bg-ink/[0.06]"
+                    }`}
+                  >
+                    <TypeIcon type={type} />
+                    <span className="text-[11px] tabular-nums opacity-60">
+                      {typeCounts.get(type)}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {/* A finger has no tooltip: what is pressed is also said in words. */}
+          {activeTypes.size > 0 && (
+            <p className="text-xs text-ink-muted">
+              {types
+                .filter((type) => activeTypes.has(type))
+                .map(typeName)
+                .join(" · ")}
+            </p>
+          )}
+        </div>
+      )}
+
+      <div
+        className={`flex flex-col gap-2 ${types.length > 0 ? "border-t border-rule pt-3" : ""}`}
+      >
+        <p className="label">Tags</p>
+        {allTags.length === 0 ? (
           <p className="text-sm text-ink-muted">No tags yet.</p>
+        ) : (
+          <ul className="flex flex-wrap gap-1.5">
+            {allTags.map((tag) => (
+              <li key={tag}>
+                <button
+                  type="button"
+                  dir="auto"
+                  aria-pressed={activeTags.has(tag)}
+                  onClick={() => onToggleTag(tag)}
+                  className={`press rounded-full border px-2.5 py-1 text-[12px] max-md:py-2 ${
+                    activeTags.has(tag)
+                      ? "border-ink bg-ink text-white"
+                      : "border-rule text-ink-secondary hover:bg-ink/[0.06]"
+                  }`}
+                >
+                  {tag}
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
-        <ul className="flex flex-col gap-1">
-          {allTags.map((tag) => (
-            <li key={tag} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={activeTags.has(tag)}
-                onChange={() => onToggleTag(tag)}
-              />
-              <span>{tag}</span>
-            </li>
-          ))}
-        </ul>
       </div>
 
-      <div className="flex flex-col gap-2 border-t border-rule pt-4">
-        <p className="label">
-          Timeline
-        </p>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">
-          From
-          <input
-            type="date"
-            value={dateFrom ?? ""}
-            onChange={(e) => onDateFromChange(e.target.value || null)}
-            className="rounded-lg border border-rule bg-card px-2.5 py-1.5 text-[13px] outline-none focus:border-ink-muted"
-          />
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">
-          To
-          <input
-            type="date"
-            value={dateTo ?? ""}
-            onChange={(e) => onDateToChange(e.target.value || null)}
-            className="rounded-lg border border-rule bg-card px-2.5 py-1.5 text-[13px] outline-none focus:border-ink-muted"
-          />
-        </label>
+      <div className="flex flex-col gap-2 border-t border-rule pt-3">
+        <p className="label">Timeline</p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+            From
+            <input
+              type="date"
+              value={dateFrom ?? ""}
+              onChange={(e) => onDateFromChange(e.target.value || null)}
+              className="w-full min-w-0 rounded-lg border border-rule bg-card px-2 py-1.5 text-[13px] outline-none focus:border-ink-muted"
+            />
+          </label>
+          <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+            To
+            <input
+              type="date"
+              value={dateTo ?? ""}
+              onChange={(e) => onDateToChange(e.target.value || null)}
+              className="w-full min-w-0 rounded-lg border border-rule bg-card px-2 py-1.5 text-[13px] outline-none focus:border-ink-muted"
+            />
+          </label>
+        </div>
         {(dateFrom || dateTo) && (
-          <button
-            onClick={() => {
-              onDateFromChange(null);
-              onDateToChange(null);
-            }}
-            className="self-start text-xs text-ink-muted underline"
-          >
-            Clear
-          </button>
+          <p className="text-xs text-ink-muted">
+            Items without a date are always shown.
+          </p>
         )}
-        <p className="text-xs text-ink-muted">
-          Items without a date are always shown.
-        </p>
+      </div>
+
+      <div className="flex flex-col gap-1 border-t border-rule pt-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="label" aria-live="polite">
+            {narrowed
+              ? `${results.length} of ${items.length} items`
+              : `All items · ${items.length}`}
+          </p>
+          {narrowed && (
+            <button
+              type="button"
+              onClick={onClear}
+              className="text-xs text-ink-muted underline hover:text-ink"
+            >
+              Show all
+            </button>
+          )}
+        </div>
+
+        {items.length === 0 ? (
+          <p className="text-sm text-ink-muted">Nothing here yet.</p>
+        ) : results.length === 0 ? (
+          <p className="text-sm text-ink-muted">Nothing matches.</p>
+        ) : (
+          <ul className="-mx-2 flex flex-col">
+            {results.map((item) => {
+              const image = galleryImage(item.media);
+              const color = layerColor(item.layer_id);
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(item)}
+                    className="press flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-ink/[0.05]"
+                  >
+                    {image ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={image}
+                        alt=""
+                        loading="lazy"
+                        className="size-10 shrink-0 rounded border border-rule object-cover"
+                      />
+                    ) : (
+                      <span
+                        className="grid size-10 shrink-0 place-items-center rounded border border-rule"
+                        style={{ background: `${color}1f` }}
+                      >
+                        <TypeIcon type={item.type} color={color} />
+                      </span>
+                    )}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span dir="auto" className="truncate text-[13px] text-ink">
+                        {item.title || "Untitled"}
+                      </span>
+                      <span className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+                        <span
+                          aria-hidden
+                          className="size-2 shrink-0 rounded-full"
+                          style={{ background: color }}
+                        />
+                        <span className="truncate">
+                          {TYPE_OPTIONS.find((t) => t.value === item.type)
+                            ?.label ?? item.type}
+                          {item.date_start && <> &middot; {item.date_start}</>}
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </div>
   );
@@ -3079,9 +3332,9 @@ function NewItemForm({
   return (
     <form
       action={formAction}
-      // Ahead of the panels below md, like the item panel and for the same
-      // reason: this form is what pressing Here or dropping a point just
-      // produced, and it is not something to go looking for.
+      // Ahead of the panels below md: this form is what pressing Here or
+      // dropping a point just produced, and it is not something to go looking
+      // for.
       className="flex flex-col gap-2 border-t border-rule p-4 max-md:order-[-1]"
     >
       <p className="label">
@@ -3313,6 +3566,7 @@ function ItemDetail({
   createItemLinkAction,
   deleteItemLinkAction,
   onFollowLink,
+  onMove,
   onClose,
 }: {
   item: Item;
@@ -3349,6 +3603,7 @@ function ItemDetail({
   ) => Promise<ActionResult>;
   deleteItemLinkAction: (linkId: string) => Promise<ActionResult>;
   onFollowLink: (item: Item) => void;
+  onMove: () => void;
   onClose: () => void;
 }) {
   const [layerId, setLayerId] = useState(item.layer_id ?? "");
@@ -3409,179 +3664,167 @@ function ItemDetail({
     await updateItemTagsAction(item.id, tags);
   }
 
+  const layer = layers.find((l) => l.id === layerId);
+
   return (
-    // `order` below md, for the reason given at the sheet itself: on a phone
-    // this panel is the answer to a tap on the map, and an answer does not
-    // belong under the layer list. On a laptop the panel stands beside the
-    // map and the order it was written in is the right one.
-    <div className="step-forward flex flex-col gap-2.5 border-t border-rule p-4 max-md:order-[-1]">
-      <div className="flex items-center justify-between gap-2">
-        <select
-          value={layerId}
-          onChange={handleLayerChange}
-          disabled={savingLayer}
-          aria-label="Layer"
-          className="flex-1 rounded-lg border border-rule bg-card px-2 py-1 label outline-none focus:border-ink-muted"
-        >
-          <option value="">No layer</option>
-          {layers.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name}
-            </option>
-          ))}
-        </select>
+    <>
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-rule px-5 py-3">
+        <p className="label flex min-w-0 items-center gap-2">
+          {layer && (
+            <span
+              aria-hidden
+              className="size-2.5 shrink-0 rounded-full"
+              style={{ background: layer.color || UNASSIGNED_COLOR }}
+            />
+          )}
+          <span className="truncate">
+            {TYPE_OPTIONS.find((t) => t.value === item.type)?.label ??
+              item.type}
+            {layer && <> &middot; {layer.name}</>}
+          </span>
+        </p>
         <button
+          type="button"
           onClick={onClose}
-          aria-label="Close"
-          className="press rounded-full px-2 py-1 text-[13px] text-ink-muted hover:bg-ink/[0.06] hover:text-ink"
+          className="press shrink-0 rounded-lg border border-rule px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
         >
-          ✕
+          Close
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="w-fit rounded-full bg-ink/[0.06] px-2 py-0.5 text-[11px] text-ink-secondary">
-          {TYPE_OPTIONS.find((t) => t.value === item.type)?.label ?? item.type}
-        </span>
-
-        {/* Theory or field - which section of the published collection this
-            lands in. Automatic reads the item's type; the named options
-            overrule it, for the cases the type gets wrong. */}
-        <select
-          value={category}
-          disabled={savingCategory}
-          aria-label="Category"
-          onChange={async (e) => {
-            const next = e.target.value;
-            setCategory(next);
-            setSavingCategory(true);
-            await updateItemCategoryAction(item.id, next === "" ? null : next);
-            setSavingCategory(false);
+      {/* What it is comes first, to be read; how it is filed comes after. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5 *:shrink-0">
+        <EditableTitle
+          title={item.title || "Untitled"}
+          onSave={async (next) => {
+            const result = await updateItemTitleAction(item.id, next);
+            return result?.error ?? null;
           }}
-          className="label rounded-lg border border-rule bg-card px-2 py-0.5 outline-none focus:border-ink-muted"
-        >
-          <option value="">
-            Auto &middot;{" "}
-            {CATEGORIES.find((c) => c.id === defaultCategory(item.type))?.label}
-          </option>
-          {CATEGORIES.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-
-        {item.category && (
-          <span className="text-[11px] text-ink-muted">
-            set by hand &mdash; now {itemCategory(item)}
-          </span>
-        )}
-      </div>
-
-      <EditableTitle
-        title={item.title || "Untitled"}
-        onSave={async (next) => {
-          const result = await updateItemTitleAction(item.id, next);
-          return result?.error ?? null;
-        }}
-      />
-
-      {item.attribution && (
-        <p className="text-[13px] italic leading-snug text-ink-secondary">
-          — {item.attribution}
-        </p>
-      )}
-
-      {item.media?.map((m, i) => {
-        if (m.type === "image") {
-          return (
-            <ItemImage key={i} url={m.url} alt={item.title ?? ""} />
-          );
-        }
-        if (m.type === "audio") {
-          return <audio key={i} controls src={m.url} className="w-full" />;
-        }
-        if (m.type === "video") {
-          return (
-            <video key={i} controls src={m.url} className="w-full rounded-xl" />
-          );
-        }
-        return (
-          <EmbeddedLink
-            key={i}
-            url={m.url}
-            onSave={
-              // Only the address the item was made from, not links added
-              // beside it.
-              i === item.media?.findIndex((x) => x.type === "embed") &&
-              item.created_by &&
-              item.created_by === currentUserId
-                ? async (next) => {
-                    const result = await updateItemUrlAction(item.id, next);
-                    return result?.error ?? null;
-                  }
-                : undefined
-            }
-          />
-        );
-      })}
-
-      {item.body && (
-        <p className="whitespace-pre-wrap text-sm text-ink">
-          {item.body}
-        </p>
-      )}
-
-      {item.date_start && (
-        <p className="text-xs text-ink-muted">{item.date_start}</p>
-      )}
-
-      <p className="text-xs text-ink-muted">
-        {item.created_by
-          ? `Added by ${memberNames[item.created_by] ?? "a former member"}`
-          : "Added before authorship was recorded"}
-      </p>
-
-      {!item.geometry ? (
-        <p className="text-xs text-ink-muted">
-          No location — shown in the margin beside the map, in the order it
-          was added
-        </p>
-      ) : item.geometry.type === "Point" ? (
-        <div className="flex flex-col gap-0.5">
-          <p className="text-xs text-ink-muted">
-            {item.geometry.coordinates[1].toFixed(5)},{" "}
-            {item.geometry.coordinates[0].toFixed(5)} — drag its marker to move
-            it
-          </p>
-          {canUndoMove && (
-            <button
-              onClick={onUndoMove}
-              className="self-start text-xs text-blue-600 underline"
-            >
-              Undo move
-            </button>
-          )}
-          {moveError && <p className="text-xs text-red-600">{moveError}</p>}
-        </div>
-      ) : (
-        <p className="text-xs text-ink-muted">
-          {item.geometry.type === "LineString" ? "Line" : "Region"} — drawn
-          shapes can&apos;t be moved yet
-        </p>
-      )}
-
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">
-        Tags
-        <input
-          type="text"
-          value={tagsInput}
-          onChange={(e) => setTagsInput(e.target.value)}
-          onBlur={handleTagsBlur}
-          placeholder="comma, separated, tags"
-          className="rounded-lg border border-rule bg-card px-2.5 py-1.5 text-[13px] outline-none focus:border-ink-muted"
         />
-      </label>
+
+        {item.attribution && (
+          <p
+            dir="auto"
+            className="-mt-2 text-[14px] italic leading-snug text-ink-secondary"
+          >
+            — {item.attribution}
+          </p>
+        )}
+
+        {item.media?.map((m, i) => {
+          if (m.type === "image") {
+            return <ItemImage key={i} url={m.url} alt={item.title ?? ""} />;
+          }
+          if (m.type === "audio") {
+            return <audio key={i} controls src={m.url} className="w-full" />;
+          }
+          if (m.type === "video") {
+            return (
+              <video key={i} controls src={m.url} className="w-full rounded-xl" />
+            );
+          }
+          return (
+            <EmbeddedLink
+              key={i}
+              url={m.url}
+              onSave={
+                // Only the address the item was made from, not links added
+                // beside it.
+                i === item.media?.findIndex((x) => x.type === "embed") &&
+                item.created_by &&
+                item.created_by === currentUserId
+                  ? async (next) => {
+                      const result = await updateItemUrlAction(item.id, next);
+                      return result?.error ?? null;
+                    }
+                  : undefined
+              }
+            />
+          );
+        })}
+
+        {item.body && (
+          <p
+            // plaintext gives every paragraph its own direction, so a Hebrew
+            // one under an English heading is not laid out left to right.
+            style={{ unicodeBidi: "plaintext" }}
+            className="whitespace-pre-wrap break-words text-start text-[16px] leading-relaxed text-ink"
+          >
+            {item.body}
+          </p>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 border-t border-rule pt-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-[12px] text-ink-secondary">
+            Layer
+            <select
+              value={layerId}
+              onChange={handleLayerChange}
+              disabled={savingLayer}
+              className="rounded-lg border border-rule bg-card px-2.5 py-2 text-[14px] text-ink outline-none focus:border-ink-muted"
+            >
+              <option value="">No layer</option>
+              {layers.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Theory or field - which section of the published collection this
+              lands in. Automatic reads the item's type; the named options
+              overrule it, for the cases the type gets wrong. */}
+          <label className="flex flex-col gap-1 text-[12px] text-ink-secondary">
+            Category
+            <select
+              value={category}
+              disabled={savingCategory}
+              onChange={async (e) => {
+                const next = e.target.value;
+                setCategory(next);
+                setSavingCategory(true);
+                await updateItemCategoryAction(
+                  item.id,
+                  next === "" ? null : next
+                );
+                setSavingCategory(false);
+              }}
+              className="rounded-lg border border-rule bg-card px-2.5 py-2 text-[14px] text-ink outline-none focus:border-ink-muted"
+            >
+              <option value="">
+                Auto &middot;{" "}
+                {
+                  CATEGORIES.find((c) => c.id === defaultCategory(item.type))
+                    ?.label
+                }
+              </option>
+              {CATEGORIES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            {item.category && (
+              <span className="text-[11px] text-ink-muted">
+                set by hand &mdash; now {itemCategory(item)}
+              </span>
+            )}
+          </label>
+
+          <label className="flex flex-col gap-1 text-[12px] text-ink-secondary sm:col-span-2">
+            Tags
+            <input
+              type="text"
+              dir="auto"
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              onBlur={handleTagsBlur}
+              placeholder="comma, separated, tags"
+              className="rounded-lg border border-rule bg-card px-2.5 py-2 text-[14px] text-ink outline-none focus:border-ink-muted"
+            />
+          </label>
+        </div>
 
       <div className="flex flex-col gap-2 border-t border-rule pt-3">
         <p className="label">
@@ -3599,8 +3842,9 @@ function ItemDetail({
             <li key={link.id} className="flex flex-col gap-0.5">
               <div className="flex items-start justify-between gap-2">
                 <button
+                  dir="auto"
                   onClick={() => onFollowLink(other)}
-                  className="flex-1 text-left text-sm text-blue-600 underline"
+                  className="flex-1 text-start text-sm text-blue-600 underline"
                 >
                   {other.title || "Untitled"}
                 </button>
@@ -3618,7 +3862,9 @@ function ItemDetail({
                 </form>
               </div>
               {link.note && (
-                <span className="text-xs text-ink-secondary">{link.note}</span>
+                <span dir="auto" className="text-xs text-ink-secondary">
+                  {link.note}
+                </span>
               )}
             </li>
           ))}
@@ -3667,30 +3913,36 @@ function ItemDetail({
                   placeholder="Link to… search by title, text, tag"
                   className="rounded-lg border border-rule bg-card px-2.5 py-1.5 text-[13px] outline-none focus:border-ink-muted"
                 />
-                <ul className="flex max-h-48 flex-col overflow-y-auto">
-                  {matchingCandidates.slice(0, 30).map((i) => (
-                    <li key={i.id}>
-                      <button
-                        onClick={() => {
-                          setLinkTarget(i.id);
-                          setLinkQuery("");
-                        }}
-                        className="w-full truncate py-1 text-left text-sm text-blue-600 underline"
-                      >
-                        {i.title || "Untitled"}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                {matchingCandidates.length === 0 && (
-                  <p className="text-sm text-ink-muted">
-                    No items match “{linkQuery}”.
-                  </p>
-                )}
-                {matchingCandidates.length > 30 && (
-                  <p className="text-xs text-ink-muted">
-                    Showing the first 30 — keep typing to narrow.
-                  </p>
+                {/* Nothing is listed until it is asked for: every other item
+                    in the project would bury what this window is about. */}
+                {linkQuery.trim() && (
+                  <>
+                    <ul className="flex max-h-48 flex-col overflow-y-auto">
+                      {matchingCandidates.slice(0, 30).map((i) => (
+                        <li key={i.id}>
+                          <button
+                            onClick={() => {
+                              setLinkTarget(i.id);
+                              setLinkQuery("");
+                            }}
+                            className="w-full truncate py-1 text-left text-sm text-blue-600 underline"
+                          >
+                            {i.title || "Untitled"}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    {matchingCandidates.length === 0 && (
+                      <p className="text-sm text-ink-muted">
+                        No items match “{linkQuery}”.
+                      </p>
+                    )}
+                    {matchingCandidates.length > 30 && (
+                      <p className="text-xs text-ink-muted">
+                        Showing the first 30 — keep typing to narrow.
+                      </p>
+                    )}
+                  </>
                 )}
               </>
             )}
@@ -3698,6 +3950,53 @@ function ItemDetail({
               <p className="text-sm text-red-600">{linkError}</p>
             )}
           </div>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1 border-t border-rule pt-4">
+        {item.date_start && (
+          <p className="text-xs text-ink-muted">{item.date_start}</p>
+        )}
+
+        <p className="text-xs text-ink-muted">
+          {item.created_by
+            ? `Added by ${memberNames[item.created_by] ?? "a former member"}`
+            : "Added before authorship was recorded"}
+        </p>
+
+        {!item.geometry ? (
+          <p className="text-xs text-ink-muted">
+            No location — shown in the margin beside the map, in the order it
+            was added
+          </p>
+        ) : item.geometry.type === "Point" ? (
+          <div className="flex flex-col gap-0.5">
+            <p className="text-xs text-ink-muted">
+              {item.geometry.coordinates[1].toFixed(5)},{" "}
+              {item.geometry.coordinates[0].toFixed(5)}
+            </p>
+            <button
+              type="button"
+              onClick={onMove}
+              className="press my-1 self-start rounded-lg border border-rule px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
+            >
+              Move on the map
+            </button>
+            {canUndoMove && (
+              <button
+                onClick={onUndoMove}
+                className="self-start text-xs text-blue-600 underline"
+              >
+                Undo move
+              </button>
+            )}
+            {moveError && <p className="text-xs text-red-600">{moveError}</p>}
+          </div>
+        ) : (
+          <p className="text-xs text-ink-muted">
+            {item.geometry.type === "LineString" ? "Line" : "Region"} — drawn
+            shapes can&apos;t be moved yet
+          </p>
         )}
       </div>
 
@@ -3720,7 +4019,8 @@ function ItemDetail({
           Delete item
         </button>
       </form>
-    </div>
+      </div>
+    </>
   );
 }
 
