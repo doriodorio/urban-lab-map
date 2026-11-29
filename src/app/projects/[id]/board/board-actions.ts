@@ -119,6 +119,37 @@ export async function setItemCanvas(
 }
 
 /**
+ * A card's own colour. Null gives it back to its layer's.
+ *
+ * See item_color.sql in supabase/.
+ */
+export async function setItemColor(
+  projectId: string,
+  itemId: string,
+  color: string | null
+): Promise<ActionResult> {
+  if (color !== null && !/^#[0-9a-f]{6}$/.test(color)) {
+    return { error: "That is not a colour a card can be." };
+  }
+
+  const supabase = await createClient();
+  const { error, count } = await supabase
+    .from("items")
+    .update({ color }, { count: "exact" })
+    .eq("id", itemId)
+    .eq("project_id", projectId)
+    .is("deleted_at", null);
+
+  if (error) return { error: error.message };
+  if (!count) {
+    return { error: "That item is not in this project, or is in the trash." };
+  }
+
+  revalidatePath(`/projects/${projectId}/board`);
+  return { success: true };
+}
+
+/**
  * A new item made on the board rather than on the map.
  *
  * This is the whole point of the board, so it is worth being explicit about

@@ -17,6 +17,7 @@ import {
   type Box,
 } from "@/lib/board-layout";
 import type { CanvasSpot } from "./board-actions";
+import { ColorRow, headerTint } from "./card-color";
 import { FrameShape, frameLabel, type Frame } from "./frame-layer";
 import { useFrames, type FrameActions } from "./use-frames";
 
@@ -32,6 +33,7 @@ type Item = {
   layer_id: string | null;
   geometry: unknown | null;
   located_by: string | null;
+  color: string | null;
 };
 type ItemLink = {
   id: string;
@@ -82,6 +84,7 @@ export function Board({
   frames: storedFrames,
   frameActions,
   setItemCanvasAction,
+  setItemColorAction,
   createBoardItemAction,
   createItemAction,
   createItemLinkAction,
@@ -105,6 +108,14 @@ export function Board({
       truncated?: boolean;
     }
   >;
+  /** Null when the database has no colour column yet. */
+  setItemColorAction:
+    | ((
+        projectId: string,
+        itemId: string,
+        color: string | null
+      ) => Promise<Result>)
+    | null;
   createBoardItemAction: (
     projectId: string,
     input: {
@@ -185,6 +196,31 @@ export function Board({
     () => new Map(layers.map((l) => [l.id, l])),
     [layers]
   );
+
+  // Unsaved colour choices over the stored ones, as for positions above.
+  const [colorOverrides, setColorOverrides] = useState<
+    Record<string, string | null>
+  >({});
+  /** The card whose swatches are open. */
+  const [coloring, setColoring] = useState<string | null>(null);
+
+  const ownColor = (item: Item) =>
+    item.id in colorOverrides ? colorOverrides[item.id] : item.color;
+
+  const paint = async (itemId: string, color: string | null) => {
+    if (!setItemColorAction) return;
+    setColorOverrides((current) => ({ ...current, [itemId]: color }));
+    const result = await setItemColorAction(projectId, itemId, color);
+    if (result.error) {
+      setError(result.error);
+      setColorOverrides((current) => {
+        const next = { ...current };
+        delete next[itemId];
+        return next;
+      });
+    }
+    router.refresh();
+  };
 
   /**
    * Escape gets out of drawing a connection.
@@ -893,6 +929,8 @@ export function Board({
             const cover = item.media?.find((m) => m.type === "image");
             const isSelected = selected === item.id;
             const placed = item.geometry !== null;
+            // Its own colour if it was given one, otherwise its layer's.
+            const color = ownColor(item) ?? layer?.color ?? null;
 
             return (
               <div
@@ -912,21 +950,35 @@ export function Board({
                 } ${connectingFrom && connectingFrom !== item.id ? "ring-2 ring-ink/20" : ""}`}
                 style={{ left: spot.x, top: spot.y, width: spot.w }}
               >
-                <div className="flex items-center gap-1.5 border-b border-rule px-2.5 py-1.5">
+                <div
+                  className="flex items-center gap-1.5 border-b border-rule px-2.5 py-1.5"
+                  style={color ? { background: headerTint(color) } : undefined}
+                >
+                  {/* The dot is always the layer's, so a card given its own
+                      colour still says where it belongs. Ringed, or on a
+                      header of the same colour it would disappear. */}
                   {layer?.color && (
                     <span
-                      aria-hidden
-                      className="h-2 w-2 shrink-0 rounded-full"
+                      role="img"
+                      aria-label={`Layer: ${layer.name}`}
+                      title={`Layer: ${layer.name}`}
+                      className="h-2 w-2 shrink-0 rounded-full ring-1 ring-card"
                       style={{ background: layer.color }}
                     />
                   )}
-                  <span className="truncate text-[10px] uppercase tracking-wide text-ink-muted">
+                  <span
+                    className={`truncate text-[10px] uppercase tracking-wide ${
+                      color ? "text-ink" : "text-ink-muted"
+                    }`}
+                  >
                     {typeLabel(item.type)}
                   </span>
                   {placed && (
                     <span
                       title="Also on the map"
-                      className="ml-auto shrink-0 text-[10px] text-ink-muted"
+                      className={`ml-auto shrink-0 text-[10px] ${
+                        color ? "text-ink" : "text-ink-muted"
+                      }`}
                     >
                       on the map
                     </span>
@@ -996,6 +1048,31 @@ export function Board({
                     >
                       <IconConnect />
                     </button>
+                    {setItemColorAction && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() =>
+                          setColoring((open) =>
+                            open === item.id ? null : item.id
+                          )
+                        }
+                        className="press grid size-7 place-items-center rounded-md hover:bg-paper"
+                        title="Colour this card"
+                        aria-label="Colour this card"
+                        aria-expanded={coloring === item.id}
+                      >
+                        <span
+                          aria-hidden
+                          className="size-3.5 rounded-full border border-ink/40"
+                          style={{
+                            background:
+                              color ??
+                              "conic-gradient(#e5484d, #f2c230, #55ab3a, #3b82e6, #8e5bd9, #e5484d)",
+                          }}
+                        />
+                      </button>
+                    )}
                     <Link
                       href={`/projects/${projectId}?item=${item.id}`}
                       onPointerDown={(e) => e.stopPropagation()}
@@ -1016,6 +1093,14 @@ export function Board({
                       <IconOffBoard />
                     </button>
                   </div>
+                )}
+
+                {isSelected && coloring === item.id && setItemColorAction && (
+                  <ColorRow
+                    value={ownColor(item)}
+                    layer={layer}
+                    onPick={(next) => void paint(item.id, next)}
+                  />
                 )}
 
                 {/* Resize handle. Bottom right, where every other tool puts

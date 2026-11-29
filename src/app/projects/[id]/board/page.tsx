@@ -2,7 +2,11 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createItem, createItemLink, deleteItemLink } from "../map-actions";
-import { setItemCanvas, createBoardItem } from "./board-actions";
+import {
+  setItemCanvas,
+  setItemColor,
+  createBoardItem,
+} from "./board-actions";
 import {
   createFrame,
   updateFrame,
@@ -59,26 +63,35 @@ export default async function BoardPage({
     notFound();
   }
 
-  const [itemsResult, layersResult, framesResult] = await Promise.all([
-    supabase
-      .from("items")
-      .select(
-        "id, title, type, body, attribution, media, canvas, layer_id, geometry, located_by"
-      )
-      .eq("project_id", id)
-      .is("deleted_at", null)
-      .order("created_at"),
-    supabase
-      .from("layers")
-      .select("id, name, color")
-      .eq("project_id", id)
-      .order("created_at"),
-    supabase
-      .from("board_frames")
-      .select("id, name, x, y, w, h")
-      .eq("project_id", id)
-      .order("created_at"),
-  ]);
+  const [itemsResult, layersResult, framesResult, colorsResult] =
+    await Promise.all([
+      supabase
+        .from("items")
+        .select(
+          "id, title, type, body, attribution, media, canvas, layer_id, geometry, located_by"
+        )
+        .eq("project_id", id)
+        .is("deleted_at", null)
+        .order("created_at"),
+      supabase
+        .from("layers")
+        .select("id, name, color")
+        .eq("project_id", id)
+        .order("created_at"),
+      supabase
+        .from("board_frames")
+        .select("id, name, x, y, w, h")
+        .eq("project_id", id)
+        .order("created_at"),
+      // Asked for apart from the items, so that a database without the column
+      // yet costs the board its card colours and not its cards.
+      supabase
+        .from("items")
+        .select("id, color")
+        .eq("project_id", id)
+        .is("deleted_at", null)
+        .not("color", "is", null),
+    ]);
 
   // The one failure the board opens through: the table not being there yet,
   // when the code has been deployed ahead of board_frames.sql. There
@@ -89,11 +102,22 @@ export default async function BoardPage({
   );
   const framesError = noFramesTable ? null : framesResult.error;
 
+  // The same for card colours ahead of item_color.sql.
+  const noColorColumn = ["PGRST204", "42703"].includes(
+    colorsResult.error?.code ?? ""
+  );
+  const colorsError = noColorColumn ? null : colorsResult.error;
+
   // A board that silently drops half the cards is worse than one that will
   // not open: the group would rearrange what was left and believe it.
-  if (itemsResult.error || layersResult.error || framesError) {
+  if (itemsResult.error || layersResult.error || framesError || colorsError) {
     const message =
-      (itemsResult.error ?? layersResult.error ?? framesError)?.message ?? "";
+      (
+        itemsResult.error ??
+        layersResult.error ??
+        framesError ??
+        colorsError
+      )?.message ?? "";
     return (
       <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center gap-4 px-6">
         <h1 className="display text-lg">Couldn&apos;t open the board</h1>
@@ -114,7 +138,13 @@ export default async function BoardPage({
     );
   }
 
-  const items = itemsResult.data ?? [];
+  const colorOf = new Map(
+    (colorsResult.data ?? []).map((row) => [row.id, row.color as string])
+  );
+  const items = (itemsResult.data ?? []).map((item) => ({
+    ...item,
+    color: colorOf.get(item.id) ?? null,
+  }));
   const onBoard = items.filter((i) => i.canvas !== null);
 
   /**
@@ -167,6 +197,7 @@ export default async function BoardPage({
         remove: deleteFrame,
       }}
       setItemCanvasAction={setItemCanvas}
+      setItemColorAction={noColorColumn ? null : setItemColor}
       createBoardItemAction={createBoardItem}
       createItemAction={createItem}
       createItemLinkAction={createItemLink}

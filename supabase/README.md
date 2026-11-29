@@ -40,7 +40,7 @@ One is a one-off that should not be run again:
 The rest are ordinary migrations, in roughly the order they were applied:
 `create_project`, `storage`, `functions`, `week5_links`, `profiles`,
 `purge_items`, `soft_delete`, `base_map_style`, `project_statement`,
-`project_trash`, `board_frames`.
+`project_trash`, `board_frames`, `item_color`.
 
 ## Order
 
