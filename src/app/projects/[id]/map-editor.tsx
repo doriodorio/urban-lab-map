@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useActionState } from "react";
-import Link from "next/link";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { preparePhoto } from "./photo-import";
@@ -478,6 +477,12 @@ export function MapEditor({
   const bottomToolsRef = useRef<HTMLDivElement | null>(null);
   /** The margin strip itself, so the opening view can come to rest on it. */
   const marginPanelRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * The project bar, for the same reason as the tools below: on a phone it
+   * lies across the head of the left-hand column of gallery cards, and the
+   * column is laid out starting underneath it.
+   */
+  const projectBarRef = useRef<HTMLDivElement | null>(null);
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   // Set while a drag is in flight so the render effect doesn't yank the
   // marker back to its stored position mid-gesture.
@@ -1058,7 +1063,13 @@ export function MapEditor({
       color: layerColor(item.layer_id),
       lngLat: centroid(item.geometry!),
     }));
-  const labels = useMarginLabels(mapRef, galleryEntries, previewMode);
+  // Both pieces of chrome that reach the left-hand column. The bar takes the
+  // head of it and the drawing tools the foot, and a card under either one is
+  // covered and unclickable - the tap lands on the chrome.
+  const labels = useMarginLabels(mapRef, galleryEntries, previewMode, [
+    projectBarRef,
+    bottomToolsRef,
+  ]);
 
   // Sources with no location, stacked in the margin outside the perimeter's
   // bottom edge. Entry order, because the order a group gathered its
@@ -1271,6 +1282,7 @@ export function MapEditor({
             rows scroll sideways within those bounds instead of running off
             the edge of the screen. */}
         <ProjectBar
+          ref={projectBarRef}
           project={project}
           view="map"
           className="absolute left-3 top-3 rounded-md border border-rule max-md:right-20"

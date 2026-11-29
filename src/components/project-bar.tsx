@@ -59,6 +59,7 @@ export function ProjectBar({
   view,
   className = "",
   children,
+  ref,
 }: {
   project: { id: string; name: string };
   view: ProjectView;
@@ -66,9 +67,16 @@ export function ProjectBar({
   className?: string;
   /** Controls belonging to this view, at the far end of the top row. */
   children?: React.ReactNode;
+  /**
+   * For a caller that has to lay something out around the bar. The map keeps
+   * its gallery cards clear of it, and the bar's height is not a number
+   * anyone can write down: it depends on the project's name, on the controls
+   * this view hangs off it, and on how the row wraps.
+   */
+  ref?: React.Ref<HTMLDivElement>;
 }) {
   return (
-    <div className={`flex flex-col bg-card ${className}`}>
+    <div ref={ref} className={`flex flex-col bg-card ${className}`}>
       <div className="flex items-center gap-3 px-3.5 py-2 max-md:gap-2 max-md:overflow-x-auto max-md:px-2.5 max-md:[&>*]:shrink-0">
         <Link
           href="/projects"

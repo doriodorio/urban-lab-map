@@ -168,6 +168,16 @@ export function PublicViewer({
   const mapRef = useRef<maplibregl.Map | null>(null);
   /** The margin strip, which the opening view comes to rest on. */
   const marginPanelRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * The chrome over the map, so the gallery's columns start below whichever
+   * of it reaches them: the project's name at the top left, the controls at
+   * the top right. On a phone a card laid under any of these is covered, and
+   * the tap meant for it opens the control instead.
+   */
+  const titleCardRef = useRef<HTMLDivElement | null>(null);
+  const styleSelectRef = useRef<HTMLSelectElement | null>(null);
+  const perimeterButtonRef = useRef<HTMLButtonElement | null>(null);
+  const galleryButtonRef = useRef<HTMLButtonElement | null>(null);
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
 
   // The brief makes the guided tour the default entry point, so a project
@@ -298,7 +308,12 @@ export function PublicViewer({
       color: layerColor(item.layer_id),
       lngLat: centroid(item.geometry!),
     }));
-  const labels = useMarginLabels(mapRef, galleryEntries, galleryOn);
+  const labels = useMarginLabels(mapRef, galleryEntries, galleryOn, [
+    titleCardRef,
+    styleSelectRef,
+    perimeterButtonRef,
+    galleryButtonRef,
+  ]);
 
   // Sources with no location, in the margin outside the perimeter's corner.
   // A reader gets the same column the group arranged, for the same reason:
@@ -673,6 +688,7 @@ export function PublicViewer({
         />
 
         <select
+          ref={styleSelectRef}
           value={mapStyleId}
           onChange={(e) => setMapStyleId(e.target.value)}
           aria-label="Base map"
@@ -686,6 +702,7 @@ export function PublicViewer({
         </select>
 
         <button
+          ref={perimeterButtonRef}
           type="button"
           onClick={() => setShowPerimeter((on) => !on)}
           title="Outline the area this project covers"
@@ -697,6 +714,7 @@ export function PublicViewer({
         </button>
 
         <button
+          ref={galleryButtonRef}
           type="button"
           onClick={() => setGalleryOn((on) => !on)}
           title="Show items as thumbnails with their titles in the margins"
@@ -707,7 +725,10 @@ export function PublicViewer({
           Gallery
         </button>
 
-        <div className="absolute left-3 top-3 max-w-[70%] rounded-md border border-rule bg-card px-3.5 py-2.5">
+        <div
+          ref={titleCardRef}
+          className="absolute left-3 top-3 max-w-[70%] rounded-md border border-rule bg-card px-3.5 py-2.5"
+        >
           <p className="text-[15px] font-semibold leading-tight tracking-[-0.01em]">
             {project.name}
           </p>
