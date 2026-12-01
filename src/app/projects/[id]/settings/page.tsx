@@ -145,13 +145,29 @@ export default async function ProjectSettingsPage({
           Items with no location are in the file with no coordinate, which is
           the truth about them. Keep a copy at the end of the semester.
         </p>
-        <a
-          href={`/projects/${project.id}/export`}
-          download
-          className="press self-start rounded-md border border-rule bg-card px-3.5 py-2 text-sm"
-        >
-          Download GeoJSON
-        </a>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={`/projects/${project.id}/archive`}
+            download
+            className="press self-start rounded-md border border-rule bg-card px-3.5 py-2 text-sm"
+          >
+            Download everything
+          </a>
+          <a
+            href={`/projects/${project.id}/export`}
+            download
+            className="press self-start rounded-md px-2 py-2 text-sm text-ink-muted underline hover:text-ink"
+          >
+            GeoJSON only
+          </a>
+        </div>
+        <p className="max-w-[60ch] text-sm leading-relaxed text-ink-secondary">
+          &ldquo;Everything&rdquo; is a ZIP: the same GeoJSON, and every
+          photograph, recording and document it names, in the folders the file
+          already points at. That pairing is what makes it an archive rather
+          than an index — it opens in ten years with no account and no network.
+          The large ones take a minute.
+        </p>
       </section>
 
       <section className="flex flex-col gap-3">
