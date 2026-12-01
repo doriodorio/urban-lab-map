@@ -522,6 +522,47 @@ export async function updateItemTitle(
   return { success: true };
 }
 
+/**
+ * The item's own text, rewritten.
+ *
+ * This was the one field an item could never change. Title, tags, layer,
+ * link, category and coordinate all had an action; the body was written once,
+ * into a three-row box, at the moment of creation - which for most items is
+ * the moment someone is standing in the street holding a phone - and then
+ * sealed. Writing that cannot be revised is not writing, it is a caption, and
+ * the archive shows it: not one item in the database has a body longer than
+ * two hundred characters, while the same groups write paragraphs elsewhere.
+ *
+ * Empty is allowed, unlike a title. A note that turned out to be wrong should
+ * be removable without deleting the photograph it was about, and null is how
+ * "no note" is already spelled everywhere else.
+ *
+ * Any member may edit it. That matches the title, and it matches the project:
+ * the groups work on one archive together, and v1 settles a collision by last
+ * write winning rather than by locking anyone out.
+ */
+export async function updateItemBody(
+  projectId: string,
+  itemId: string,
+  body: string
+): Promise<ActionResult> {
+  const trimmed = body.trim() || null;
+
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("items")
+    .update({ body: trimmed, updated_at: new Date().toISOString() })
+    .eq("id", itemId)
+    .eq("project_id", projectId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  revalidatePath(`/projects/${projectId}`);
+  return { success: true };
+}
+
 export async function updateItemLayer(
   projectId: string,
   itemId: string,

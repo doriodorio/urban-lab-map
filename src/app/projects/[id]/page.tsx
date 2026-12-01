@@ -15,6 +15,7 @@ import {
   updateItemCategory,
   updateItemUrl,
   updateItemTitle,
+  updateItemBody,
   updateItemTags,
   updateItemGeometry,
   placeAtPhotoLocation,
@@ -187,6 +188,7 @@ export default async function ProjectMapPage({
       updateItemCategoryAction={updateItemCategory.bind(null, project.id)}
       updateItemUrlAction={updateItemUrl.bind(null, project.id)}
       updateItemTitleAction={updateItemTitle.bind(null, project.id)}
+      updateItemBodyAction={updateItemBody.bind(null, project.id)}
       updateItemTagsAction={updateItemTags.bind(null, project.id)}
       updateItemGeometryAction={updateItemGeometry.bind(null, project.id)}
       placeAtPhotoLocationAction={placeAtPhotoLocation.bind(null, project.id)}

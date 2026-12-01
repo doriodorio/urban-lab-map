@@ -229,6 +229,11 @@ function bodyLabelFor(type: string) {
   return TYPE_OPTIONS.find((t) => t.value === type)?.bodyLabel ?? "Notes";
 }
 
+/** The same field named as a noun, for a heading or a button. */
+function bodyNameFor(type: string) {
+  return TYPE_OPTIONS.find((t) => t.value === type)?.textLabel ?? "Notes";
+}
+
 // Searches the text a researcher would actually recall: title, body, the
 // attribution (interviewee, source, citation), and tags.
 function matchesQuery(item: Item, query: string) {
@@ -417,6 +422,7 @@ export function MapEditor({
   updateItemLayerAction,
   updateItemUrlAction,
   updateItemTitleAction,
+  updateItemBodyAction,
   updateItemCategoryAction,
   updateItemTagsAction,
   updateItemGeometryAction,
@@ -455,6 +461,10 @@ export function MapEditor({
   updateItemTitleAction: (
     itemId: string,
     title: string
+  ) => Promise<ActionResult>;
+  updateItemBodyAction: (
+    itemId: string,
+    body: string
   ) => Promise<ActionResult>;
   updateItemCategoryAction: (
     itemId: string,
@@ -1751,6 +1761,7 @@ export function MapEditor({
             updateItemLayerAction={updateItemLayerAction}
             updateItemUrlAction={updateItemUrlAction}
             updateItemTitleAction={updateItemTitleAction}
+            updateItemBodyAction={updateItemBodyAction}
             updateItemCategoryAction={updateItemCategoryAction}
             currentUserId={currentUserId}
             updateItemTagsAction={updateItemTagsAction}
@@ -2165,6 +2176,156 @@ function EditableTitle({
         className="press label mt-1.5 shrink-0 hover:text-ink"
       >
         Rename
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The item's own text, editable in place, and askable for when there is none.
+ *
+ * The body was the last field fixed at creation. It was asked for once, in a
+ * three-row box, usually while someone was standing in the street with a
+ * phone, and then it could never be touched again - and an item saved without
+ * one had nowhere in the interface to ever gain one. The result is a database
+ * in which no item has a body over two hundred characters, by the same groups
+ * who write paragraphs in Miro. They were not asked twice.
+ *
+ * So it reads as prose until asked, like the title does, and when there is no
+ * prose it offers to take some.
+ *
+ * Enter does not save here, unlike the title: this field is for paragraphs
+ * and a writer pressing Enter means a new line. Escape still abandons, and
+ * the save is a button, which is the ordinary arrangement for a long field.
+ */
+function EditableBody({
+  body,
+  label,
+  onSave,
+}: {
+  body: string | null;
+  /** What this kind of item calls its text - "Notes", "Transcript"… */
+  label: string;
+  onSave: (next: string) => Promise<string | null>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(body ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const field = useRef<HTMLTextAreaElement | null>(null);
+
+  // Grown to its content rather than scrolled inside a fixed box. A box that
+  // stays three rows tall while the text runs past it is the thing that told
+  // everyone to keep it short.
+  function fit(element: HTMLTextAreaElement | null) {
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }
+
+  useEffect(() => {
+    if (editing) fit(field.current);
+  }, [editing]);
+
+  async function save() {
+    const next = draft.trim();
+    if (next === (body ?? "")) {
+      setEditing(false);
+      return;
+    }
+    setSaving(true);
+    const message = await onSave(next);
+    setSaving(false);
+    if (message) setError(message);
+    else setEditing(false);
+  }
+
+  function abandon() {
+    setDraft(body ?? "");
+    setError(null);
+    setEditing(false);
+  }
+
+  if (editing) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <label className="label" htmlFor="item-body">
+          {label}
+        </label>
+        <textarea
+          id="item-body"
+          ref={field}
+          value={draft}
+          autoFocus
+          disabled={saving}
+          dir="auto"
+          rows={4}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setError(null);
+            fit(e.target);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") abandon();
+          }}
+          className="w-full resize-none overflow-hidden rounded-lg border border-rule bg-card px-2.5 py-1.5 text-[15px] leading-relaxed outline-none focus:border-ink-muted"
+        />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={saving || draft.trim() === (body ?? "")}
+            onClick={save}
+            className="press rounded-md bg-ink px-3.5 py-1 text-[12px] font-medium text-white disabled:opacity-40"
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
+          <button
+            type="button"
+            onClick={abandon}
+            className="press label hover:text-ink"
+          >
+            Cancel
+          </button>
+          {error && <span className="text-[12px] text-red-600">{error}</span>}
+        </div>
+      </div>
+    );
+  }
+
+  if (!body) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setDraft("");
+          setEditing(true);
+        }}
+        className="press label self-start hover:text-ink"
+      >
+        Add {label.toLowerCase()}
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <p
+        // plaintext gives every paragraph its own direction, so a Hebrew
+        // one under an English heading is not laid out left to right.
+        style={{ unicodeBidi: "plaintext" }}
+        className="whitespace-pre-wrap break-words text-start text-[16px] leading-relaxed text-ink"
+      >
+        {body}
+      </p>
+      <button
+        type="button"
+        onClick={() => {
+          setDraft(body);
+          setEditing(true);
+        }}
+        className="press label shrink-0 hover:text-ink"
+      >
+        Edit {label.toLowerCase()}
       </button>
     </div>
   );
@@ -3517,11 +3678,21 @@ function NewItemForm({
         </fieldset>
       )}
 
+      {/* Grows with what is typed. At a fixed three rows the box itself said
+          how much was wanted, and everyone believed it. The note can also be
+          rewritten later from the item's own panel, which it could not be
+          when this was the only chance to write one. */}
       <textarea
         name="body"
         rows={3}
+        dir="auto"
         placeholder={bodyLabelFor(type)}
-        className="rounded-lg border border-rule bg-card px-2.5 py-1.5 text-[13px] outline-none focus:border-ink-muted"
+        onInput={(e) => {
+          const field = e.currentTarget;
+          field.style.height = "auto";
+          field.style.height = `${field.scrollHeight}px`;
+        }}
+        className="resize-none overflow-hidden rounded-lg border border-rule bg-card px-2.5 py-1.5 text-[13px] outline-none focus:border-ink-muted"
       />
       {showAttribution && (
         <input
@@ -3603,6 +3774,7 @@ function ItemDetail({
   updateItemLayerAction,
   updateItemUrlAction,
   updateItemTitleAction,
+  updateItemBodyAction,
   updateItemCategoryAction,
   updateItemTagsAction,
   createItemLinkAction,
@@ -3632,6 +3804,10 @@ function ItemDetail({
   updateItemTitleAction: (
     itemId: string,
     title: string
+  ) => Promise<ActionResult>;
+  updateItemBodyAction: (
+    itemId: string,
+    body: string
   ) => Promise<ActionResult>;
   updateItemCategoryAction: (
     itemId: string,
@@ -3792,16 +3968,16 @@ function ItemDetail({
           );
         })}
 
-        {item.body && (
-          <p
-            // plaintext gives every paragraph its own direction, so a Hebrew
-            // one under an English heading is not laid out left to right.
-            style={{ unicodeBidi: "plaintext" }}
-            className="whitespace-pre-wrap break-words text-start text-[16px] leading-relaxed text-ink"
-          >
-            {item.body}
-          </p>
-        )}
+        {/* Always rendered, even with nothing in it: an item saved without a
+            note had no way to ever gain one. */}
+        <EditableBody
+          body={item.body}
+          label={bodyNameFor(item.type)}
+          onSave={async (next) => {
+            const result = await updateItemBodyAction(item.id, next);
+            return result?.error ?? null;
+          }}
+        />
 
         <div className="grid grid-cols-1 gap-3 border-t border-rule pt-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-[12px] text-ink-secondary">

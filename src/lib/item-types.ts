@@ -6,24 +6,36 @@
  * place items are made any more: the field page records them from the street
  * and must offer exactly the same vocabulary. Two lists would drift, and the
  * drift would show up as a type that exists on one screen and not the other.
+ *
+ * `bodyLabel` is the prompt inside an empty box, so it is phrased as an
+ * invitation. `textLabel` names the same field in running text - a heading
+ * above it, or a button offering to write one - where "Add a stat, number, or
+ * short data note" would be absurd. They are separate because the two jobs
+ * pull in opposite directions: the prompt wants to explain, the label wants
+ * to be a noun.
  */
-export const TYPE_OPTIONS: { value: string; label: string; bodyLabel: string }[] = [
-  { value: "text", label: "Text / Note", bodyLabel: "Notes, reflection…" },
-  { value: "quote", label: "Quote", bodyLabel: "The quoted text" },
-  { value: "interview", label: "Interview", bodyLabel: "Transcript (full or excerpt)" },
-  { value: "document", label: "Document / Citation", bodyLabel: "Description" },
-  { value: "data", label: "Data", bodyLabel: "A stat, number, or short data note" },
-  { value: "image", label: "Image", bodyLabel: "Caption" },
+export const TYPE_OPTIONS: {
+  value: string;
+  label: string;
+  bodyLabel: string;
+  textLabel: string;
+}[] = [
+  { value: "text", label: "Text / Note", bodyLabel: "Notes, reflection…", textLabel: "Notes" },
+  { value: "quote", label: "Quote", bodyLabel: "The quoted text", textLabel: "Quote" },
+  { value: "interview", label: "Interview", bodyLabel: "Transcript (full or excerpt)", textLabel: "Transcript" },
+  { value: "document", label: "Document / Citation", bodyLabel: "Description", textLabel: "Description" },
+  { value: "data", label: "Data", bodyLabel: "A stat, number, or short data note", textLabel: "Data note" },
+  { value: "image", label: "Image", bodyLabel: "Caption", textLabel: "Caption" },
   // The senses a street is recorded through besides looking. Kept as separate
   // types rather than tags because they behave differently: sound carries a
   // recording, smell and touch are described in words and can only be
   // photographed at second hand.
-  { value: "sound", label: "Sound", bodyLabel: "What is heard here" },
-  { value: "smell", label: "Smell", bodyLabel: "What it smells of, and when" },
-  { value: "touch", label: "Touch / Material", bodyLabel: "Surface, texture, temperature" },
-  { value: "link", label: "Web link", bodyLabel: "What's at this link, and why it matters" },
-  { value: "video", label: "Video", bodyLabel: "Notes on the video" },
-  { value: "composite", label: "Composite (mixed)", bodyLabel: "Notes" },
+  { value: "sound", label: "Sound", bodyLabel: "What is heard here", textLabel: "Notes" },
+  { value: "smell", label: "Smell", bodyLabel: "What it smells of, and when", textLabel: "Notes" },
+  { value: "touch", label: "Touch / Material", bodyLabel: "Surface, texture, temperature", textLabel: "Notes" },
+  { value: "link", label: "Web link", bodyLabel: "What's at this link, and why it matters", textLabel: "Notes" },
+  { value: "video", label: "Video", bodyLabel: "Notes on the video", textLabel: "Notes" },
+  { value: "composite", label: "Composite (mixed)", bodyLabel: "Notes", textLabel: "Notes" },
 ];
 
 /**
