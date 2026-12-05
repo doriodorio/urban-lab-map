@@ -4,6 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { TYPE_OPTIONS } from "@/lib/item-types";
+import { displayTitle } from "@/lib/item-text";
+// The same rule the map filters by, and the same vocabulary: see
+// lib/item-filter.ts for why layers switch off while types and tags narrow.
+import { isVisible, NO_LAYER } from "@/lib/item-filter";
+import { Snippet } from "@/components/snippet";
 import { preparePhoto } from "../photo-import";
 import { linkHost } from "@/lib/embed";
 import {
@@ -16,6 +21,8 @@ import { ProjectBar } from "@/components/project-bar";
 import {
   cardHeight,
   findFreeSpot,
+  GAP,
+  layOutBatch,
   FRAME_MIN_HEIGHT,
   FRAME_MIN_WIDTH,
   DEFAULT_CARD_WIDTH as DEFAULT_WIDTH,
@@ -53,6 +60,23 @@ type ItemLink = {
 };
 type Layer = { id: string; name: string; color: string | null };
 type Result = { error?: string; success?: boolean };
+
+/** What the cards on the board can be filtered by, with how many carry each. */
+type Facets = {
+  layers: { layer: Layer; n: number }[];
+  /** How many cards on the board belong to no layer at all. */
+  unlayered: number;
+  types: { value: string; n: number }[];
+  tags: { tag: string; n: number }[];
+};
+
+/** A set with one member added or taken away. */
+function toggled(set: Set<string>, value: string) {
+  const next = new Set(set);
+  if (next.has(value)) next.delete(value);
+  else next.add(value);
+  return next;
+}
 
 const MIN_SCALE = 0.15;
 const MAX_SCALE = 2.5;
@@ -96,6 +120,7 @@ export function Board({
   frames: storedFrames,
   frameActions,
   setItemCanvasAction,
+  setItemCanvasManyAction,
   setItemColorAction,
   updateItemDetailsAction,
   createBoardItemAction,
@@ -121,6 +146,16 @@ export function Board({
     spot: CanvasSpot | null
   ) => Promise<
     Result & {
+      alsoPlaced?: { id: string; spot: CanvasSpot }[];
+      truncated?: boolean;
+    }
+  >;
+  setItemCanvasManyAction: (
+    projectId: string,
+    placements: { id: string; spot: CanvasSpot }[]
+  ) => Promise<
+    Result & {
+      placed?: number;
       alsoPlaced?: { id: string; spot: CanvasSpot }[];
       truncated?: boolean;
     }
@@ -219,6 +254,89 @@ export function Board({
     [layers]
   );
 
+  /**
+   * What the board is showing, of what is on it.
+   *
+   * Hiding, not taking off: a filtered card keeps its place on the canvas and
+   * keeps its row. It is left out of the drawing and nothing else, so
+   * switching the filter off again puts everything back exactly where it was,
+   * and a new card still cannot land on top of a hidden one - `occupied`
+   * below counts every card on the board, filtered or not.
+   *
+   * The three facets behave as they do on the map, for the reasons set out in
+   * lib/item-filter.ts: layers are switches, types and tags narrow. Same
+   * vocabulary on both screens, so nobody has to learn it twice.
+   */
+  const [hiddenLayerIds, setHiddenLayerIds] = useState<Set<string>>(new Set());
+  const [activeTypes, setActiveTypes] = useState<Set<string>>(new Set());
+  const [activeTags, setActiveTags] = useState<Set<string>>(new Set());
+  const [filtering, setFiltering] = useState(false);
+
+  const filterOn =
+    hiddenLayerIds.size > 0 || activeTypes.size > 0 || activeTags.size > 0;
+  const clearFilter = useCallback(() => {
+    setHiddenLayerIds(new Set());
+    setActiveTypes(new Set());
+    setActiveTags(new Set());
+  }, []);
+
+  /** The cards actually drawn. */
+  const shown = useMemo(
+    () =>
+      filterOn
+        ? onBoard.filter((item) =>
+            isVisible(
+              item,
+              hiddenLayerIds,
+              activeTags,
+              activeTypes,
+              null,
+              null,
+              ""
+            )
+          )
+        : onBoard,
+    [onBoard, filterOn, hiddenLayerIds, activeTags, activeTypes]
+  );
+  const shownIds = useMemo(() => new Set(shown.map((i) => i.id)), [shown]);
+  const hiddenCount = onBoard.length - shown.length;
+
+  /**
+   * What there is to filter by: only what is on the board.
+   *
+   * The full dozen item types, most of them unused in any one project, is a
+   * panel nobody reads; and a layer with no card on the board would be a
+   * switch that visibly does nothing. Both are offered only once something
+   * here carries them.
+   */
+  const facets = useMemo((): Facets => {
+    const types = new Map<string, number>();
+    const tags = new Map<string, number>();
+    const byLayer = new Map<string, number>();
+    let unlayered = 0;
+    for (const item of onBoard) {
+      types.set(item.type, (types.get(item.type) ?? 0) + 1);
+      for (const tag of item.tags ?? []) {
+        tags.set(tag, (tags.get(tag) ?? 0) + 1);
+      }
+      if (item.layer_id) {
+        byLayer.set(item.layer_id, (byLayer.get(item.layer_id) ?? 0) + 1);
+      } else {
+        unlayered += 1;
+      }
+    }
+    return {
+      layers: layers
+        .filter((l) => byLayer.has(l.id))
+        .map((l) => ({ layer: l, n: byLayer.get(l.id) ?? 0 })),
+      unlayered,
+      types: [...types].map(([value, n]) => ({ value, n })),
+      tags: [...tags]
+        .map(([tag, n]) => ({ tag, n }))
+        .sort((a, b) => a.tag.localeCompare(b.tag)),
+    };
+  }, [onBoard, layers]);
+
   // Unsaved colour choices over the stored ones, as for positions above.
   const [colorOverrides, setColorOverrides] = useState<
     Record<string, string | null>
@@ -246,6 +364,25 @@ export function Board({
 
   /** The card opened for reading and rewriting. */
   const [editing, setEditing] = useState<string | null>(null);
+
+  /**
+   * Nothing stays selected, tinted or half-connected across a change of
+   * filter.
+   *
+   * Done on the gesture rather than worked out afterwards, because the filter
+   * only ever changes from the panel and this is the one place it can happen.
+   * Left to a reconciling effect it would be cascading renders; left alone
+   * entirely, the board would hold a selection nobody can see, and a
+   * connection begun from a card that then vanished would land on whatever
+   * was clicked next.
+   */
+  const changeFilter = (change: () => void) => {
+    setSelected(null);
+    setColoring(null);
+    setConnectingFrom(null);
+    setPointer(null);
+    change();
+  };
 
   /**
    * Escape gets out of drawing a connection.
@@ -279,6 +416,16 @@ export function Board({
         };
       }),
     [onBoard, spots]
+  );
+
+  /** The same for the cards on screen: what "Fit" should frame. */
+  const shownBoxes = useMemo(
+    (): Box[] =>
+      shown.map((item) => {
+        const spot = spots[item.id];
+        return { x: spot.x, y: spot.y, w: spot.w, h: cardHeight(item, spot.w) };
+      }),
+    [shown, spots]
   );
 
   const frames = useFrames({
@@ -808,35 +955,124 @@ export function Board({
     []
   );
 
-  const pullIn = async (id: string) => {
-    const item = byId.get(id);
-    const spot = spotInView(item ? cardHeight(item, DEFAULT_WIDTH) : 180);
-    setOverrides((current) => ({ ...current, [id]: spot }));
+  /**
+   * Put a batch of cards on the board, laid out to be read.
+   *
+   * A row at a time across the middle of the view, wrapping, rather than each
+   * one hunting its own free spot. Twenty-one cards each placed independently
+   * land in a spiral that has to be untangled before it can be arranged, and
+   * untangling is not what anyone came to the board to do. Every position
+   * still goes through findFreeSpot, which returns the asked-for spot when it
+   * is free - so the grid stays a grid, and only bends around cards that are
+   * already there.
+   */
+  const pullInMany = async (ids: string[]) => {
+    if (!ids.length) return;
+
+    const rect = surface.current?.getBoundingClientRect();
+    const topLeft = rect
+      ? toBoard(rect.left, rect.top)
+      : { x: 0, y: 0 };
+    const across = Math.max(
+      1,
+      rect ? Math.floor(rect.width / view.scale / (DEFAULT_WIDTH + GAP)) : 3
+    );
+
+    const placements = layOutBatch(
+      ids.map((id) => {
+        const card = byId.get(id);
+        return { id, h: card ? cardHeight(card, DEFAULT_WIDTH) : 180 };
+      }),
+      { x: Math.round(topLeft.x + GAP), y: Math.round(topLeft.y + GAP) },
+      across,
+      DEFAULT_WIDTH,
+      occupied
+    ).map((p) => ({ id: p.id, spot: { x: p.x, y: p.y, w: p.w } }));
+
+    setOverrides((current) => ({
+      ...current,
+      ...Object.fromEntries(placements.map((p) => [p.id, p.spot])),
+    }));
     setPicking(false);
-    const result = await save(id, spot);
+
+    const result = await setItemCanvasManyAction(projectId, placements);
+    if (result.error) {
+      // Put them back where they actually are - which is nowhere - rather
+      // than leaving the screen showing an arrival that did not happen.
+      setOverrides((current) => {
+        const next = { ...current };
+        for (const p of placements) delete next[p.id];
+        return next;
+      });
+      setError(result.error);
+      router.refresh();
+      return;
+    }
 
     /**
-     * What came with it.
+     * What came with them.
      *
      * Shown immediately rather than waiting for the reload, and announced:
      * several cards appearing from one tap is the behaviour that was asked
      * for, but unannounced it reads as a bug.
      */
-    const also = result?.alsoPlaced ?? [];
+    const also = result.alsoPlaced ?? [];
+    const said: string[] = [];
     if (also.length) {
       setOverrides((current) => ({
         ...current,
         ...Object.fromEntries(also.map((c) => [c.id, c.spot])),
       }));
-      setNotice(
-        result?.truncated
-          ? `${also.length} connected cards came with it — the near end of a longer chain.`
+      said.push(
+        result.truncated
+          ? `${also.length} connected cards came too — the near end of a longer chain.`
           : also.length === 1
-            ? "A connected card came with it."
-            : `${also.length} connected cards came with it.`
+            ? "A connected card came too."
+            : `${also.length} connected cards came too.`
       );
+    }
+
+    /**
+     * Arriving behind a filter.
+     *
+     * Cards pulled in while a layer is switched off land on the board and are
+     * not drawn, which looks exactly like the pull having failed. So it is
+     * said out loud, and the view is left where it was rather than framed on
+     * a patch of empty board.
+     */
+    const arrived = [...placements, ...also];
+    const seen = filterOn
+      ? arrived.filter((c) => {
+          const card = byId.get(c.id);
+          return (
+            card &&
+            isVisible(
+              card,
+              hiddenLayerIds,
+              activeTags,
+              activeTypes,
+              null,
+              null,
+              ""
+            )
+          );
+        })
+      : arrived;
+    const unseen = arrived.length - seen.length;
+    if (unseen > 0) {
+      said.push(
+        unseen === arrived.length
+          ? unseen === 1
+            ? "It is on the board, but the filter is hiding it."
+            : `All ${unseen} are on the board, but the filter is hiding them.`
+          : `${unseen} of them are hidden by the filter.`
+      );
+    }
+    if (said.length) setNotice(said.join(" "));
+
+    if (seen.length) {
       frameOn(
-        [{ id, spot }, ...also].map((c) => {
+        seen.map((c) => {
           const card = byId.get(c.id);
           return {
             x: c.spot.x,
@@ -979,7 +1215,7 @@ export function Board({
           >
             +
           </button>
-          {(onBoard.length > 0 || frames.frames.length > 0) && (
+          {(shown.length > 0 || frames.frames.length > 0) && (
             <>
               <span aria-hidden className="mx-0.5 h-4 w-px bg-ink/15" />
               {/* The way back when a card has been dragged somewhere the
@@ -987,7 +1223,10 @@ export function Board({
                   you. */}
               <button
                 type="button"
-                onClick={() => frameOn([...occupied, ...frames.frames])}
+                // What is on screen, not what is on the board: framing a
+                // filtered-out card would zoom out to include something the
+                // view then does not show.
+                onClick={() => frameOn([...shownBoxes, ...frames.frames])}
                 title="Bring everything on the board into view"
                 className="press inline-flex items-center justify-center rounded-lg px-2 py-1 text-[12px] leading-none text-ink-secondary hover:text-ink max-md:min-h-11 max-md:px-4"
               >
@@ -1049,6 +1288,82 @@ export function Board({
           backgroundPosition: `${view.x}px ${view.y}px`,
         }}
       >
+        {/* What the board is showing, in the top right corner of the board
+            itself rather than in the row along the foot.
+
+            Its own panel because it is a different kind of control from the
+            ones down there: those make something happen once and are done,
+            this one is a setting that stays on and has to be readable at a
+            glance while the group argues over the cards. Up here it is also
+            out of the way of the thumb, which is where the making buttons
+            belong.
+
+            Inside the surface, unlike the foot row, because it is anchored to
+            the board and not to the window - so it takes the pointer back
+            from the pan: a press that lands on the panel must not drag the
+            board under it, and a wheel over it scrolls the list rather than
+            zooming. */}
+        {onBoard.length > 0 && (
+          <div className="pointer-events-none absolute right-3 top-3 z-10 flex w-[262px] max-w-[calc(100%-1.5rem)] flex-col">
+            <div
+              className="pointer-events-auto overflow-hidden rounded-md border border-rule bg-card"
+              onPointerDown={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+            >
+              {/* Loud when it is on, and it says how many cards it is
+                  holding back even while shut. A board is where the thinking
+                  happens, and a quiet filter left on from yesterday is a
+                  board that lies about what the group has. */}
+              <button
+                type="button"
+                onClick={() => setFiltering((open) => !open)}
+                aria-expanded={filtering}
+                className={`press flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] ${
+                  filterOn
+                    ? "bg-ink text-paper"
+                    : "text-ink-secondary hover:text-ink"
+                }`}
+              >
+                <span className="font-medium">Filter</span>
+                {hiddenCount > 0 && (
+                  <span className="tabular-nums opacity-75">
+                    {hiddenCount} hidden
+                  </span>
+                )}
+                <span aria-hidden className="ml-auto text-[10px] opacity-60">
+                  {filtering ? "▲" : "▼"}
+                </span>
+              </button>
+              {filtering && (
+                <FilterPanel
+                  facets={facets}
+                  hiddenLayerIds={hiddenLayerIds}
+                  activeTypes={activeTypes}
+                  activeTags={activeTags}
+                  shownCount={shown.length}
+                  hiddenCount={hiddenCount}
+                  onToggleLayer={(id) =>
+                    changeFilter(() =>
+                      setHiddenLayerIds((prev) => toggled(prev, id))
+                    )
+                  }
+                  onToggleType={(value) =>
+                    changeFilter(() =>
+                      setActiveTypes((prev) => toggled(prev, value))
+                    )
+                  }
+                  onToggleTag={(tag) =>
+                    changeFilter(() =>
+                      setActiveTags((prev) => toggled(prev, tag))
+                    )
+                  }
+                  onClear={clearFilter}
+                />
+              )}
+            </div>
+          </div>
+        )}
+
         {onBoard.length === 0 && frames.frames.length === 0 && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
             <p className="display text-[18px]">Nothing on the board yet</p>
@@ -1057,6 +1372,29 @@ export function Board({
               articles, the terms, the comparisons. Make a card, or pull
               something in from the map to sit beside it.
             </p>
+          </div>
+        )}
+
+        {/* A board with cards on it and none of them shown. Without this it
+            reads as the empty board above, or worse as a board that lost its
+            cards - so it says what happened and offers the way back. */}
+        {onBoard.length > 0 && shown.length === 0 && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
+            <p className="display text-[18px]">
+              Nothing here matches the filter
+            </p>
+            <p className="max-w-sm text-[13px] leading-relaxed text-ink-secondary">
+              {onBoard.length === 1
+                ? "The one card on the board is hidden."
+                : `All ${onBoard.length} cards on the board are hidden. They are still there, and still where you left them.`}
+            </p>
+            <button
+              type="button"
+              onClick={clearFilter}
+              className="press rounded-xl bg-ink px-3.5 py-1.5 text-[13px] font-medium text-paper"
+            >
+              Show all
+            </button>
           </div>
         )}
 
@@ -1105,6 +1443,74 @@ export function Board({
                 y: b.y + b.h / 2,
               });
               const to = edgePoint(b, { x: a.x + a.w / 2, y: a.y + a.h / 2 });
+
+              const aShown = shownIds.has(link.item_a);
+              const bShown = shownIds.has(link.item_b);
+
+              /**
+               * One end hidden by the filter.
+               *
+               * The line still has to be there: a card's connections are the
+               * argument the group is making, and a filter that silently
+               * deletes half of them would make a board look like a set of
+               * unrelated notes. So the line is drawn and ends in a dot
+               * coloured like the card behind it - which is the thing the
+               * filter was asked about in the first place, since the colour
+               * names the layer.
+               *
+               * Drawn all the way to the hidden card's own edge rather than
+               * as a stub of a fixed length, so direction and distance stay
+               * true: a hidden neighbour beside the card reads as one, and
+               * something on the far side of the board reads as that.
+               *
+               * No ✕ here. Deleting a connection whose other end you cannot
+               * see is a thing to regret, and a filter is not consent.
+               */
+              if (!aShown || !bShown) {
+                if (!aShown && !bShown) return null;
+                const hidden = byId.get(aShown ? link.item_b : link.item_a);
+                const stump = aShown ? to : from;
+                const root = aShown ? from : to;
+                const layer = hidden?.layer_id
+                  ? layerById.get(hidden.layer_id)
+                  : null;
+                const tint =
+                  (hidden ? ownColor(hidden) : null) ??
+                  layer?.color ??
+                  "var(--ink)";
+                return (
+                  <g key={link.id}>
+                    {/* Hovering the dot says what is behind it. The dot takes
+                        the pointer so that it can, but does not stop the
+                        event, so a drag that starts on it still pans. */}
+                    <title>
+                      {`${hidden ? displayTitle(hidden) : "A card"} — hidden by the filter${
+                        layer ? ` · ${layer.name}` : ""
+                      }`}
+                    </title>
+                    <line
+                      x1={root.x}
+                      y1={root.y}
+                      x2={stump.x}
+                      y2={stump.y}
+                      stroke={tint}
+                      strokeOpacity={0.3}
+                      strokeDasharray={`${5 / view.scale} ${4 / view.scale}`}
+                      strokeWidth={2 / view.scale}
+                    />
+                    <circle
+                      cx={stump.x}
+                      cy={stump.y}
+                      r={7 / view.scale}
+                      fill={tint}
+                      stroke="var(--card)"
+                      strokeWidth={2 / view.scale}
+                      className="pointer-events-auto"
+                    />
+                  </g>
+                );
+              }
+
               const mx = (from.x + to.x) / 2;
               const my = (from.y + to.y) / 2;
               return (
@@ -1158,7 +1564,7 @@ export function Board({
             )}
           </svg>
 
-          {onBoard.map((item) => {
+          {shown.map((item) => {
             const spot = spots[item.id];
             const layer = item.layer_id ? layerById.get(item.layer_id) : null;
             const cover = item.media?.find((m) => m.type === "image");
@@ -1427,7 +1833,7 @@ export function Board({
       {picking && (
         <Picker
           items={offBoard}
-          onPick={(id) => void pullIn(id)}
+          onPick={(ids) => void pullInMany(ids)}
           onClose={() => setPicking(false)}
         />
       )}
@@ -1497,6 +1903,38 @@ export function Board({
               return;
             }
             setComposing(false);
+
+            /**
+             * A card you just made has to be on screen.
+             *
+             * It arrives with no layer and no tags, so a filter narrowed to a
+             * tag - or with the unlayered cards switched off - would swallow
+             * it the moment it was saved. Explaining that afterwards is worse
+             * than stepping aside, so the filter clears itself and says so.
+             */
+            if (
+              filterOn &&
+              !isVisible(
+                {
+                  layer_id: null,
+                  type: input.type,
+                  tags: null,
+                  title: input.title,
+                  body: input.body,
+                  attribution: input.attribution,
+                  date_start: null,
+                },
+                hiddenLayerIds,
+                activeTags,
+                activeTypes,
+                null,
+                null,
+                ""
+              )
+            ) {
+              clearFilter();
+              setNotice("The filter would have hidden the new card, so it has been cleared.");
+            }
             router.refresh();
           }}
         />
@@ -1506,12 +1944,21 @@ export function Board({
 }
 
 /**
- * Pulling something in from the map.
+ * Pulling things in from the map.
  *
  * Deliberately a search rather than a wall of everything: a project with
  * three hundred photographs would otherwise open a picker nobody can read,
- * and the reason to pull a photograph onto the board is almost always that
- * you have one particular one in mind.
+ * and the reason to reach for one photograph is almost always that you have
+ * that one in mind.
+ *
+ * But the common case turned out to be the other one. A group arrives at the
+ * board with a week of reading - twenty-one written notes, none of them
+ * anywhere on the map - and wants them all out on the table before deciding
+ * what sits next to what. One at a time, with the sheet closing after each,
+ * that is twenty-one round trips before there is anything to arrange. So the
+ * rows tick, and the search narrows what is on offer rather than what has
+ * already been chosen: a tick survives a change of query, because picking
+ * four things usually means four different searches.
  */
 function Picker({
   items,
@@ -1519,10 +1966,11 @@ function Picker({
   onClose,
 }: {
   items: Item[];
-  onPick: (id: string) => void;
+  onPick: (ids: string[]) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
   const matches = items
     .filter((i) =>
       query.trim()
@@ -1532,6 +1980,14 @@ function Picker({
         : true
     )
     .slice(0, 60);
+
+  const toggle = (id: string) =>
+    setChosen((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   return (
     <Sheet title="Pull something in" onClose={onClose}>
@@ -1547,11 +2003,13 @@ function Picker({
           const cover = item.media?.find((m) => m.type === "image");
           return (
             <li key={item.id}>
-              <button
-                type="button"
-                onClick={() => onPick(item.id)}
-                className="press flex w-full items-center gap-3 py-2 text-left"
-              >
+              <label className="flex w-full cursor-pointer items-center gap-3 py-2 text-left">
+                <input
+                  type="checkbox"
+                  checked={chosen.has(item.id)}
+                  onChange={() => toggle(item.id)}
+                  className="size-4 shrink-0 accent-ink"
+                />
                 {cover ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -1562,15 +2020,16 @@ function Picker({
                 ) : (
                   <span className="h-10 w-10 shrink-0 rounded bg-ink/[0.06]" />
                 )}
-                <span className="min-w-0 flex-1">
-                  <span dir="auto" className="block truncate text-[14px]">
-                    {item.title || "Untitled"}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span dir="auto" className="truncate text-[14px]">
+                    {displayTitle(item)}
                   </span>
-                  <span className="block truncate text-[11px] text-ink-muted">
+                  <Snippet item={item} query={query} />
+                  <span className="truncate text-[11px] text-ink-muted">
                     {typeLabel(item.type)}
                   </span>
                 </span>
-              </button>
+              </label>
             </li>
           );
         })}
@@ -1581,6 +2040,33 @@ function Picker({
           </li>
         )}
       </ul>
+
+      {/* Sticky, because the list scrolls and the count is the one thing a
+          reader needs while scrolling it - a tick made under one search is
+          easy to forget by the time it is three searches old. */}
+      <div className="sticky bottom-0 -mx-4 -mb-4 flex items-center gap-3 border-t border-rule bg-card px-4 py-3">
+        <button
+          type="button"
+          disabled={chosen.size === 0}
+          onClick={() => onPick([...chosen])}
+          className="press rounded-xl bg-ink px-4 py-2.5 text-[15px] font-medium text-paper disabled:opacity-40"
+        >
+          {chosen.size === 0
+            ? "Put them on the board"
+            : chosen.size === 1
+              ? "Put 1 on the board"
+              : `Put ${chosen.size} on the board`}
+        </button>
+        {chosen.size > 0 && (
+          <button
+            type="button"
+            onClick={() => setChosen(new Set())}
+            className="press text-[13px] text-ink-secondary hover:text-ink"
+          >
+            Clear
+          </button>
+        )}
+      </div>
     </Sheet>
   );
 }
@@ -1693,6 +2179,170 @@ function Composer({
         {saving ? "Saving…" : "Put it on the board"}
       </button>
     </Sheet>
+  );
+}
+
+/**
+ * What the board is showing, of what is on it.
+ *
+ * Three facets, in the order the question usually arrives: whose layer, what
+ * kind of thing, which tag. Only what the board actually carries is offered,
+ * so the panel is as short as the project is - a board of photographs and
+ * notes shows two types, not twelve.
+ *
+ * Layers are checkboxes and the other two are chips, because they are not the
+ * same kind of question and should not look as if they were. A layer is a
+ * place a card belongs to, switched off; a type or a tag is a thing to narrow
+ * to. It is also exactly how the map's panel reads, which matters more than
+ * any of it: the group learns this once.
+ */
+function FilterPanel({
+  facets,
+  hiddenLayerIds,
+  activeTypes,
+  activeTags,
+  shownCount,
+  hiddenCount,
+  onToggleLayer,
+  onToggleType,
+  onToggleTag,
+  onClear,
+}: {
+  facets: Facets;
+  hiddenLayerIds: Set<string>;
+  activeTypes: Set<string>;
+  activeTags: Set<string>;
+  shownCount: number;
+  hiddenCount: number;
+  onToggleLayer: (id: string) => void;
+  onToggleType: (value: string) => void;
+  onToggleTag: (tag: string) => void;
+  onClear: () => void;
+}) {
+  const chip = (on: boolean) =>
+    `press rounded-full border px-2 py-0.5 text-[12px] ${
+      on
+        ? "border-ink bg-ink text-paper"
+        : "border-rule text-ink-secondary hover:text-ink"
+    }`;
+
+  return (
+    // Capped and scrolled rather than allowed to grow: a project with forty
+    // tags would otherwise reach the foot of the board and sit on top of the
+    // cards it is meant to be filtering.
+    <div className="flex max-h-[min(66dvh,520px)] flex-col gap-3 overflow-y-auto border-t border-rule p-3">
+      <p className="text-[12px] leading-relaxed text-ink-secondary">
+        {hiddenCount === 0
+          ? `All ${shownCount} ${shownCount === 1 ? "card" : "cards"} are showing.`
+          : `${shownCount} showing, ${hiddenCount} hidden. A hidden card keeps its place, and a connection running to one ends in a dot of its colour.`}
+      </p>
+
+      {(facets.layers.length > 0 || facets.unlayered > 0) && (
+        <div className="flex flex-col gap-1">
+          <p className="text-[11px] uppercase tracking-wide text-ink-muted">
+            Layers
+          </p>
+          {facets.layers.map(({ layer, n }) => (
+            <label
+              key={layer.id}
+              className="flex cursor-pointer items-center gap-2 rounded-lg px-1 py-1 text-[13px] hover:bg-paper"
+            >
+              <input
+                type="checkbox"
+                checked={!hiddenLayerIds.has(layer.id)}
+                onChange={() => onToggleLayer(layer.id)}
+                className="accent-ink"
+              />
+              {layer.color && (
+                <span
+                  aria-hidden
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ background: layer.color }}
+                />
+              )}
+              <span dir="auto" className="truncate">
+                {layer.name}
+              </span>
+              <span className="ml-auto shrink-0 tabular-nums text-[12px] text-ink-muted">
+                {n}
+              </span>
+            </label>
+          ))}
+          {facets.unlayered > 0 && (
+            // The cards made on the board itself: a term, an article, a
+            // comparison. Usually most of them, and until this row existed
+            // there was no way to put them aside.
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1 py-1 text-[13px] hover:bg-paper">
+              <input
+                type="checkbox"
+                checked={!hiddenLayerIds.has(NO_LAYER)}
+                onChange={() => onToggleLayer(NO_LAYER)}
+                className="accent-ink"
+              />
+              <span className="text-ink-secondary">No layer</span>
+              <span className="ml-auto shrink-0 tabular-nums text-[12px] text-ink-muted">
+                {facets.unlayered}
+              </span>
+            </label>
+          )}
+        </div>
+      )}
+
+      {facets.types.length > 1 && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-[11px] uppercase tracking-wide text-ink-muted">
+            Kind — press to narrow
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {facets.types.map(({ value, n }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={activeTypes.has(value)}
+                onClick={() => onToggleType(value)}
+                className={chip(activeTypes.has(value))}
+              >
+                {typeLabel(value)}
+                <span className="ml-1.5 tabular-nums opacity-60">{n}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {facets.tags.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-[11px] uppercase tracking-wide text-ink-muted">
+            Tags — press to narrow
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {facets.tags.map(({ tag, n }) => (
+              <button
+                key={tag}
+                type="button"
+                dir="auto"
+                aria-pressed={activeTags.has(tag)}
+                onClick={() => onToggleTag(tag)}
+                className={chip(activeTags.has(tag))}
+              >
+                {tag}
+                <span className="ml-1.5 tabular-nums opacity-60">{n}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          onClick={onClear}
+          className="press sticky bottom-0 rounded-xl bg-ink px-3.5 py-2 text-[13px] font-medium text-paper"
+        >
+          Show all {shownCount + hiddenCount}
+        </button>
+      )}
+    </div>
   );
 }
 

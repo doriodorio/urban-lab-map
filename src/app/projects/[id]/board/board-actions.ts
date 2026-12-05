@@ -121,6 +121,107 @@ export async function setItemCanvas(
 }
 
 /**
+ * Several cards onto the board at once.
+ *
+ * The board was reachable only one card at a time: pick from a list, the
+ * sheet closes, open it again for the next one. That is a reasonable way to
+ * fetch a particular thing and a hopeless way to bring in a week's reading.
+ * A group with twenty-one written notes - which is what a real group's work
+ * turns out to look like - had twenty-one round trips to make before there
+ * was anything on the board to arrange, and arranging is the whole point of
+ * the board.
+ *
+ * One call rather than one per card, for two reasons. The cascade below
+ * follows links outward from everything arriving, and run once per card it
+ * would walk the same chains repeatedly and place their far ends in whatever
+ * order the requests happened to finish. And a revalidate per card would make
+ * the page rebuild twenty-one times while the cards were still landing.
+ *
+ * Positions are the caller's: it knows where the view is and lays the batch
+ * out to be read. Here they are only checked.
+ */
+export async function setItemCanvasMany(
+  projectId: string,
+  placements: { id: string; spot: CanvasSpot }[]
+): Promise<
+  ActionResult & {
+    placed?: number;
+    alsoPlaced?: { id: string; spot: CanvasSpot }[];
+    truncated?: boolean;
+  }
+> {
+  if (!placements.length) return { success: true, placed: 0 };
+
+  const checked: { id: string; canvas: CanvasSpot }[] = [];
+  for (const placement of placements) {
+    const canvas = readSpot(placement.spot);
+    if (canvas === null) {
+      return { error: "Invalid position on the board." };
+    }
+    checked.push({ id: placement.id, canvas });
+  }
+
+  const supabase = await createClient();
+
+  // Which of them are arriving rather than being moved. Only an arrival
+  // brings its connections with it, exactly as the single-card call decides.
+  const ids = checked.map((c) => c.id);
+  const { data: before, error: beforeError } = await supabase
+    .from("items")
+    .select("id, canvas")
+    .eq("project_id", projectId)
+    .is("deleted_at", null)
+    .in("id", ids);
+
+  if (beforeError) return { error: beforeError.message };
+
+  const known = new Set((before ?? []).map((row) => row.id));
+  const arriving = (before ?? [])
+    .filter((row) => (row.canvas ?? null) === null)
+    .map((row) => row.id);
+
+  // Anything the caller named that is not in this project, or is in the
+  // trash, is refused outright rather than half-applied: a batch that
+  // silently drops a card looks exactly like one that worked.
+  const missing = ids.filter((id) => !known.has(id));
+  if (missing.length) {
+    return {
+      error:
+        missing.length === 1
+          ? "One of those items is not in this project, or is in the trash."
+          : `${missing.length} of those items are not in this project, or are in the trash.`,
+    };
+  }
+
+  // Postgres has no way to give each row a different value in one statement
+  // without a join, and the batch is a screenful of cards rather than a
+  // migration, so one update each inside the one action is honest and fast
+  // enough. Sequential, so an error stops the rest rather than racing it.
+  for (const { id, canvas } of checked) {
+    const { error } = await supabase
+      .from("items")
+      .update({ canvas })
+      .eq("id", id)
+      .eq("project_id", projectId)
+      .is("deleted_at", null);
+    if (error) return { error: error.message };
+  }
+
+  const cascade = arriving.length
+    ? await placeConnected(supabase, projectId, arriving)
+    : { cards: [], truncated: false };
+
+  revalidatePath(`/projects/${projectId}/board`);
+  revalidatePath(`/projects/${projectId}`);
+  return {
+    success: true,
+    placed: checked.length,
+    alsoPlaced: cascade.cards,
+    truncated: cascade.truncated,
+  };
+}
+
+/**
  * A card's own colour. Null gives it back to its layer's.
  *
  * See item_color.sql in supabase/.

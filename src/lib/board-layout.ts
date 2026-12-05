@@ -75,7 +75,7 @@ export function cardHeight(card: CardLike, width: number) {
 }
 
 /** Breathing room between cards, in board units. */
-const GAP = 28;
+export const GAP = 28;
 
 function overlaps(a: Box, b: Box) {
   return (
@@ -153,4 +153,57 @@ export function ringAround(
     w,
     h,
   };
+}
+
+/**
+ * A batch of cards laid out to be read, rather than each one hunting a spot.
+ *
+ * Twenty-one cards placed independently each land near the middle of the view
+ * and spiral outward from whatever is already there, which leaves a tangle
+ * that has to be undone before it can be arranged - and arranging is the only
+ * reason anyone opened the board. A row at a time, wrapping, says instead:
+ * here is what you just brought in.
+ *
+ * Every position still goes through findFreeSpot, which hands back the spot
+ * it was asked for whenever that spot is free. So the grid stays a grid, and
+ * bends only around cards that were already on the board.
+ *
+ * Rows are as tall as their tallest card, because these cards are text and no
+ * two are the same height; a fixed row pitch would either overlap the long
+ * ones or strand the short ones in a field of white.
+ */
+export function layOutBatch(
+  cards: { id: string; h: number }[],
+  origin: { x: number; y: number },
+  across: number,
+  width: number,
+  occupied: Box[]
+): { id: string; x: number; y: number; w: number }[] {
+  const columns = Math.max(1, Math.floor(across));
+  const taken = [...occupied];
+  const out: { id: string; x: number; y: number; w: number }[] = [];
+
+  let rowTop = origin.y;
+  let rowHeight = 0;
+
+  cards.forEach((card, n) => {
+    const column = n % columns;
+    if (column === 0 && n > 0) {
+      rowTop += rowHeight + GAP;
+      rowHeight = 0;
+    }
+    rowHeight = Math.max(rowHeight, card.h);
+
+    const want = {
+      x: Math.round(origin.x + column * (width + GAP)),
+      y: Math.round(rowTop),
+      w: width,
+      h: card.h,
+    };
+    const free = findFreeSpot(taken, want);
+    taken.push({ ...want, x: free.x, y: free.y });
+    out.push({ id: card.id, x: free.x, y: free.y, w: width });
+  });
+
+  return out;
 }

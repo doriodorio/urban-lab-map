@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createItem, createItemLink, deleteItemLink } from "../map-actions";
 import {
   setItemCanvas,
+  setItemCanvasMany,
   setItemColor,
   updateItemDetails,
   createBoardItem,
@@ -219,6 +220,7 @@ export default async function BoardPage({
         remove: deleteFrame,
       }}
       setItemCanvasAction={setItemCanvas}
+      setItemCanvasManyAction={setItemCanvasMany}
       setItemColorAction={noColorColumn ? null : setItemColor}
       updateItemDetailsAction={updateItemDetails}
       memberNames={memberNames}
