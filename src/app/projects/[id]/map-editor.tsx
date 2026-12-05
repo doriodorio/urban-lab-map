@@ -47,6 +47,8 @@ import {
 } from "@/lib/base-maps";
 import { ensureRtlTextSupport } from "@/lib/rtl-text";
 import { TYPE_OPTIONS } from "@/lib/item-types";
+import { displayTitle } from "@/lib/item-text";
+import { Snippet } from "@/components/snippet";
 import {
   MarginLabels,
   useMarginLabels,
@@ -233,6 +235,7 @@ function bodyLabelFor(type: string) {
 function bodyNameFor(type: string) {
   return TYPE_OPTIONS.find((t) => t.value === type)?.textLabel ?? "Notes";
 }
+
 
 // Searches the text a researcher would actually recall: title, body, the
 // attribution (interviewee, source, citation), and tags.
@@ -1152,7 +1155,11 @@ export function MapEditor({
     .filter((item) => item.geometry === null)
     .map((item) => ({
       id: item.id,
-      title: item.title || "Untitled",
+      // A note whose name is its first sentence, rather than a strip of
+      // identical "Untitled" marks. This material is the most likely in the
+      // project to have been written straight into the text with no title at
+      // all - it is the material that has no photograph to name it either.
+      title: displayTitle(item),
       color: layerColor(item.layer_id),
     }));
 
@@ -2555,6 +2562,9 @@ function SearchBox({
   onSelectResult: (item: Item) => void;
   showResults: boolean;
 }) {
+  const placedCount = results.filter((i) => i.geometry !== null).length;
+  const unplacedCount = results.length - placedCount;
+
   return (
     <div className="flex flex-col gap-2 border-b border-rule p-3">
       <div className="relative">
@@ -2571,17 +2581,33 @@ function SearchBox({
           result list would push the panels below it off-screen. */}
       {query && showResults && (
         <>
+          {/* Counted apart, because they are found in different places. An
+              item with no coordinate is not on the map and never was; saying
+              it is shown there sends a reader to look for a pin that cannot
+              exist, and those are exactly the items a text search turns up. */}
           <p className="text-xs text-ink-muted">
-            {results.length} of {totalCount} shown on the map
+            {placedCount} of {totalCount} shown on the map
+            {unplacedCount > 0 && (
+              <>
+                {" · "}
+                {unplacedCount} with no location, in the margin
+              </>
+            )}
           </p>
           <ul className="flex max-h-64 flex-col overflow-y-auto">
             {results.slice(0, 50).map((item) => (
               <li key={item.id}>
                 <button
                   onClick={() => onSelectResult(item)}
-                  className="w-full truncate py-1 text-left text-sm text-blue-600 underline"
+                  className="flex w-full flex-col gap-0.5 py-1 text-left"
                 >
-                  {item.title || "Untitled"}
+                  <span
+                    dir="auto"
+                    className="truncate text-sm text-blue-600 underline"
+                  >
+                    {displayTitle(item)}
+                  </span>
+                  <Snippet item={item} query={query} />
                 </button>
               </li>
             ))}
@@ -3111,8 +3137,9 @@ function ItemsPanel({
                     )}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span dir="auto" className="truncate text-[13px] text-ink">
-                        {item.title || "Untitled"}
+                        {displayTitle(item)}
                       </span>
+                      <Snippet item={item} query={query} />
                       <span className="flex items-center gap-1.5 text-[11px] text-ink-muted">
                         <span
                           aria-hidden
