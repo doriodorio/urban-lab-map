@@ -38,12 +38,43 @@ export const TYPE_OPTIONS: {
   { value: "composite", label: "Composite (mixed)", bodyLabel: "Notes", textLabel: "Notes" },
 ];
 
+/** How a field button gets its material: hardware, hardware, or words. */
+export type FieldCapture = "camera" | "record" | "write";
+
 /**
- * The types worth reaching first with one hand on a street corner.
+ * The buttons on the field screen, in order.
  *
  * A photograph, and then the three senses that have no file to carry them -
  * which are the whole reason a reading has to be taken on the spot, since
  * nothing in a sound or a smell records where it was. A plain note closes the
- * set. The rest are a tap further on, in the full list.
+ * set. The rest are a tap further on, in the full list on the details screen.
+ *
+ * This list is the whole definition: the screen renders it and dispatches on
+ * `how`, so a button is added, renamed or reordered here and nowhere else.
+ * It replaces FIELD_FIRST_TYPES, which said the same thing as a list of bare
+ * type names and was imported by nothing - so this file claimed five senses
+ * while the screen had three hard-coded buttons, and the only way to find out
+ * was to read both.
+ *
+ * `label` is the button's own word, not the type's, and that is not a slip.
+ * The type called "Image" has been reached by a button called "Photo" since
+ * the first version of this screen, because one names a kind of row in a
+ * select and the other names what a thumb is about to do. Holding both in one
+ * place makes the difference a decision instead of an accident.
+ *
+ * `how` is the mechanism, and there are only three of them. Smell, touch and a
+ * plain note share the last one and differ only in the type they start from -
+ * which is the point, since a smell is only ever words.
  */
-export const FIELD_FIRST_TYPES = ["image", "sound", "smell", "touch", "text"];
+export const FIELD_BUTTONS: {
+  type: string;
+  label: string;
+  hint: string;
+  how: FieldCapture;
+}[] = [
+  { type: "image", label: "Photo", hint: "Camera", how: "camera" },
+  { type: "sound", label: "Sound / People", hint: "Record", how: "record" },
+  { type: "smell", label: "Smell", hint: "Describe", how: "write" },
+  { type: "touch", label: "Touch", hint: "Describe", how: "write" },
+  { type: "text", label: "Write", hint: "A note", how: "write" },
+];

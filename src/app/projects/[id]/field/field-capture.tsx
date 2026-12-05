@@ -6,7 +6,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { initialStyle, DEFAULT_CENTER, DEFAULT_STYLE_ID } from "@/lib/base-maps";
 import { ensureRtlTextSupport } from "@/lib/rtl-text";
 import { useHere, MEASURED_WITHIN_METRES, type Fix } from "@/lib/here";
-import { TYPE_OPTIONS } from "@/lib/item-types";
+import { FIELD_BUTTONS, TYPE_OPTIONS } from "@/lib/item-types";
 import { ProjectBar } from "@/components/project-bar";
 import { preparePhoto } from "../photo-import";
 
@@ -28,7 +28,14 @@ const STREET_ZOOM = 17;
  * layer can be added while walking to the next thing, or at a table that
  * evening; the sound cannot.
  */
-type Capture =
+/**
+ * `kind` is the shape of what was captured - what the details screen has to
+ * show and send. `type` is the item type the button that started it stands
+ * for, which the details screen offers as the first choice and the person can
+ * change. The two are not the same: three buttons share the "text" kind and
+ * start from three different types, which is how a smell gets recorded at all.
+ */
+type Capture = { type: string } & (
   | {
       kind: "photo";
       file: File;
@@ -39,14 +46,15 @@ type Capture =
       exifDate: string | null;
     }
   | { kind: "sound"; file: File; url: string; seconds: number }
-  | { kind: "text"; body: string };
+  | { kind: "text"; body: string }
+);
 
 type Stage =
   | { at: "home" }
   | { at: "preparing" }
   | { at: "recording" }
   | { at: "micFailed"; reason: string }
-  | { at: "writing" }
+  | { at: "writing"; type: string }
   | { at: "details"; capture: Capture };
 
 /** A recording in progress, owned here so that nothing can leave it running. */
@@ -56,12 +64,6 @@ type Take = {
   chunks: BlobPart[];
 };
 
-/** The item type each button starts from. Changeable on the details screen. */
-const TYPE_FOR: Record<Capture["kind"], string> = {
-  photo: "image",
-  sound: "sound",
-  text: "text",
-};
 
 /**
  * Why the microphone did not open, in terms of what to do about it.
@@ -276,6 +278,16 @@ export function FieldCapture({
    * part that cannot be repeated; a large file is a far smaller loss than a
    * lost one.
    */
+  /**
+   * The item type the button just pressed stands for.
+   *
+   * A ref and not state, because the camera leaves and comes back: the file
+   * input's change event arrives long after the press was handled, with no
+   * way to carry an argument along, and the recorder's onstop is the same.
+   * Nothing re-renders on it either, so a ref is the honest description.
+   */
+  const pendingType = useRef<string>("image");
+
   const takePhoto = useCallback(
     async (file: File) => {
       setStage({ at: "preparing" });
@@ -301,6 +313,7 @@ export function FieldCapture({
         at: "details",
         capture: {
           kind: "photo",
+          type: pendingType.current,
           file: ready,
           url: URL.createObjectURL(ready),
           cameraBytes: file.size,
@@ -382,6 +395,7 @@ export function FieldCapture({
           at: "details",
           capture: {
             kind: "sound",
+            type: pendingType.current,
             file,
             url: URL.createObjectURL(blob),
             seconds,
@@ -521,14 +535,21 @@ export function FieldCapture({
         <Home
           savedTitle={savedTitle}
           locating={locating}
-          onPhoto={() => {
+          // One place where a button becomes a capture, dispatching on the
+          // mechanism rather than on which button it was - so FIELD_BUTTONS
+          // can grow without this growing with it.
+          onCapture={(button) => {
+            pendingType.current = button.type;
+            if (button.how === "record") {
+              void startRecording();
+              return;
+            }
             beginCapture();
-            cameraRef.current?.click();
-          }}
-          onSound={startRecording}
-          onWrite={() => {
-            beginCapture();
-            setStage({ at: "writing" });
+            if (button.how === "camera") {
+              cameraRef.current?.click();
+              return;
+            }
+            setStage({ at: "writing", type: button.type });
           }}
         />
       )}
@@ -582,7 +603,10 @@ export function FieldCapture({
       {stage.at === "writing" && (
         <Writer
           onDone={(body) =>
-            setStage({ at: "details", capture: { kind: "text", body } })
+            setStage({
+              at: "details",
+              capture: { kind: "text", type: stage.type, body },
+            })
           }
           onCancel={goHome}
         />
@@ -602,16 +626,24 @@ export function FieldCapture({
 function Home({
   savedTitle,
   locating,
-  onPhoto,
-  onSound,
-  onWrite,
+  onCapture,
 }: {
   savedTitle: string | null;
   locating: boolean;
-  onPhoto: () => void;
-  onSound: () => void;
-  onWrite: () => void;
+  onCapture: (button: (typeof FIELD_BUTTONS)[number]) => void;
 }) {
+  /**
+   * Two rows, split by what the button opens.
+   *
+   * The ones that reach for the camera or the microphone are the ones with
+   * something to wait for, and they are also the ones that cannot be done
+   * later; the rest are a box to type in. Grouping them that way is also what
+   * keeps the rows even - two and three rather than a row of three and a
+   * ragged pair - without anybody choosing a layout by hand.
+   */
+  const hardware = FIELD_BUTTONS.filter((b) => b.how !== "write");
+  const words = FIELD_BUTTONS.filter((b) => b.how === "write");
+
   return (
     <div className="mx-auto flex w-full max-w-lg shrink-0 flex-col gap-3 border-t border-rule bg-card p-4">
       {savedTitle && (
@@ -619,10 +651,21 @@ function Home({
           Saved &ldquo;{savedTitle}&rdquo;. It is on the project map now.
         </p>
       )}
-      <div className="grid grid-cols-3 gap-2">
-        <CaptureButton label="Photo" hint="Camera" onClick={onPhoto} />
-        <CaptureButton label="Sound" hint="Record" onClick={onSound} />
-        <CaptureButton label="Write" hint="A note" onClick={onWrite} />
+      <div className="flex flex-col gap-2">
+        {[hardware, words].map((row, i) =>
+          row.length === 0 ? null : (
+            <div key={i} className="flex gap-2">
+              {row.map((button) => (
+                <CaptureButton
+                  key={button.type}
+                  label={button.label}
+                  hint={button.hint}
+                  onClick={() => onCapture(button)}
+                />
+              ))}
+            </div>
+          )
+        )}
       </div>
       <p className="text-center text-[12px] text-ink-secondary">
         {locating
@@ -646,9 +689,16 @@ function CaptureButton({
     <button
       type="button"
       onClick={onClick}
-      className="press flex min-h-[72px] flex-col items-center justify-center gap-0.5 rounded-xl bg-ink px-2 py-3 text-paper"
+      // flex-1 rather than a grid column: the rows above are built from a
+      // list, so the number of buttons in one is not known here.
+      className="press flex min-h-[72px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl bg-ink px-2 py-3 text-paper"
     >
-      <span className="text-[15px] font-medium">{label}</span>
+      {/* Centred and tight, so a two-word label that wraps on a narrow phone
+          still looks meant. The three buttons share a grid row and grow
+          together, so one wrapping does not make it the odd one out. */}
+      <span className="text-center text-[15px] font-medium leading-tight">
+        {label}
+      </span>
       <span className="text-[11px] opacity-70">{hint}</span>
     </button>
   );
@@ -821,7 +871,7 @@ function Details({
   onDiscard: () => void;
 }) {
   const [title, setTitle] = useState("");
-  const [type, setType] = useState(TYPE_FOR[capture.kind]);
+  const [type, setType] = useState(capture.type);
   const [body, setBody] = useState(
     capture.kind === "text" ? capture.body : ""
   );
