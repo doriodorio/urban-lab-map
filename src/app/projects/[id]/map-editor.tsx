@@ -34,6 +34,9 @@ import {
   ensurePerimeterLayers,
   perimeterFeatures,
 } from "@/lib/perimeter";
+// The same rule the board filters by. Shared rather than copied: see
+// lib/item-filter.ts for why the three facets behave differently.
+import { isVisible, matchesQuery } from "@/lib/item-filter";
 import { whenStyleReady } from "@/lib/map-ready";
 import { useHere, MEASURED_WITHIN_METRES, type Fix } from "@/lib/here";
 import {
@@ -236,43 +239,6 @@ function bodyNameFor(type: string) {
   return TYPE_OPTIONS.find((t) => t.value === type)?.textLabel ?? "Notes";
 }
 
-
-// Searches the text a researcher would actually recall: title, body, the
-// attribution (interviewee, source, citation), and tags.
-function matchesQuery(item: Item, query: string) {
-  if (!query) return true;
-  const q = query.toLowerCase();
-  return [
-    item.title,
-    item.body,
-    item.attribution,
-    ...(item.tags ?? []),
-    TYPE_OPTIONS.find((t) => t.value === item.type)?.label,
-  ].some((field) => field?.toLowerCase().includes(q));
-}
-
-function isVisible(
-  item: Item,
-  hiddenLayerIds: Set<string>,
-  activeTags: Set<string>,
-  activeTypes: Set<string>,
-  dateFrom: string | null,
-  dateTo: string | null,
-  query: string
-) {
-  if (hiddenLayerIds.has(item.layer_id ?? "unassigned")) return false;
-  // None pressed means every type, as with the tags.
-  if (activeTypes.size > 0 && !activeTypes.has(item.type)) return false;
-  if (activeTags.size > 0 && !(item.tags ?? []).some((t) => activeTags.has(t))) {
-    return false;
-  }
-  if (item.date_start) {
-    if (dateFrom && item.date_start < dateFrom) return false;
-    if (dateTo && item.date_start > dateTo) return false;
-  }
-  if (!matchesQuery(item, query)) return false;
-  return true;
-}
 
 // A link's other end, resolved against the live items. Soft-deleted items
 // drop out here rather than rendering as a dead entry; restoring one brings
