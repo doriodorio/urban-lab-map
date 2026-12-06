@@ -57,6 +57,15 @@ const FOOTER_GAP = 10;
  */
 const MIN_WIDTH = 220;
 
+/**
+ * Above this many sources, the strip opens folded.
+ *
+ * Twelve is about two lines of marks at the perimeter's usual width - the
+ * most that still reads as a footer. Past that it stops being a margin and
+ * starts being a list that happens to sit on a map.
+ */
+const MANY = 12;
+
 function clamp(value: number, low: number, high: number): number {
   return Math.min(Math.max(value, low), Math.max(low, high));
 }
@@ -421,6 +430,24 @@ export function MarginColumn({
    */
   boardHref?: string;
 }) {
+  /**
+   * Whether the strip is folded down to a single line.
+   *
+   * Null means nobody has said, and the strip decides for itself by length.
+   * Written this way rather than as a plain boolean with an initial value
+   * because the entries arrive after the first render - a lazy initial state
+   * would be computed against an empty list and the strip would always open
+   * wide. An explicit choice, once made, outranks the count.
+   *
+   * The threshold exists because this strip was sized for leftovers. A
+   * project that has just brought in a board's worth of writing has dozens of
+   * sources with no location, all of them legitimately so, and the footer
+   * grew until it was taller than the map it was supposed to be the footer
+   * of.
+   */
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const folded = choice ?? entries.length > MANY;
+
   if (!box || entries.length === 0) return null;
 
   return (
@@ -430,32 +457,45 @@ export function MarginColumn({
         style={{ left: box.left, bottom: box.bottom, width: box.width }}
         className="pointer-events-auto absolute flex flex-row-reverse flex-wrap items-center gap-x-5 gap-y-1 rounded-t-md border border-rule bg-paper/95 px-2 py-2 shadow-sm backdrop-blur-[2px]"
       >
-        {entries.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            onClick={() => onSelect(entry.id)}
-            className="flex max-w-[180px] items-center gap-2 rounded px-1 py-0.5 text-right"
-          >
-            <span
-              aria-hidden
-              style={{
-                width: 14,
-                height: 14,
-                borderRadius: 2,
-                border: `2px dashed ${entry.color}`,
-                background: "#ffffff",
-                outline:
-                  selectedId === entry.id ? "2px solid #23282d" : undefined,
-                outlineOffset: 2,
-              }}
-              className="shrink-0"
-            />
-            <span className="truncate text-[11px] text-ink-secondary">
-              {entry.title}
-            </span>
-          </button>
-        ))}
+        <button
+          type="button"
+          onClick={() => setChoice(!folded)}
+          aria-expanded={!folded}
+          className="press order-last mr-auto flex shrink-0 items-center gap-1.5 rounded px-1 py-0.5 text-[11px] text-ink-muted hover:text-ink"
+        >
+          <span aria-hidden className="text-[9px] leading-none">
+            {folded ? "▸" : "▾"}
+          </span>
+          {folded ? `${entries.length} with no location` : "Fold"}
+        </button>
+
+        {!folded &&
+          entries.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              onClick={() => onSelect(entry.id)}
+              className="flex max-w-[180px] items-center gap-2 rounded px-1 py-0.5 text-right"
+            >
+              <span
+                aria-hidden
+                style={{
+                  width: 14,
+                  height: 14,
+                  borderRadius: 2,
+                  border: `2px dashed ${entry.color}`,
+                  background: "#ffffff",
+                  outline:
+                    selectedId === entry.id ? "2px solid #23282d" : undefined,
+                  outlineOffset: 2,
+                }}
+                className="shrink-0"
+              />
+              <span className="truncate text-[11px] text-ink-secondary">
+                {entry.title}
+              </span>
+            </button>
+          ))}
 
         {boardHref && (
           <Link
