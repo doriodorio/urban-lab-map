@@ -824,14 +824,27 @@ export function Board({
    * quietly be three times the size of the same photograph imported there,
    * which is exactly the drift that happened once already.
    *
-   * Everything arrives unplaced. A file dragged onto a board is not a claim
+   * A drop arrives unplaced. Dragging a file onto a board is not a claim
    * that it was found anywhere, and the one thing this column must never do
    * is invent a location.
+   *
+   * `keepWhatTheFileKnows` is the exception, and only the Import sheet sets
+   * it. A photograph's own GPS is not an invention, it is a measurement that
+   * is already in the file; dropping it on the floor would mean a group that
+   * brought 40 field photographs in through the board had thrown away 40
+   * readings and had to place every one by hand. The card still goes on the
+   * board - an item can be on the board and on the map at once, which is
+   * what "From the map" has always produced.
    */
   const dropOne = useCallback(
-    async (payload: { file?: File; url?: string; text?: string }, spot: CanvasSpot) => {
+    async (
+      payload: { file?: File; url?: string; text?: string },
+      spot: CanvasSpot,
+      keepWhatTheFileKnows = false
+    ): Promise<{ error: string | null; located: boolean }> => {
       const form = new FormData();
       form.set("located_by", "unplaced");
+      let located = false;
       form.set("canvas", JSON.stringify(spot));
 
       if (payload.file) {
@@ -842,6 +855,22 @@ export function Board({
           try {
             const prepared = await preparePhoto(file);
             form.set("image", prepared.file);
+            if (keepWhatTheFileKnows) {
+              if (prepared.coordinates) {
+                form.set(
+                  "geometry",
+                  JSON.stringify({
+                    type: "Point",
+                    coordinates: prepared.coordinates,
+                  })
+                );
+                form.set("located_by", "photo");
+                located = true;
+              }
+              // The day it was taken is a fact in the file too, and the
+              // timeline filter is only as good as the dates it has.
+              if (prepared.date) form.set("date_start", prepared.date);
+            }
           } catch {
             form.set("image", file);
           }
@@ -869,11 +898,13 @@ export function Board({
         form.set("title", text.split(/\r?\n/)[0].slice(0, 80) || "Note");
         form.set("body", text);
       } else {
-        return;
+        return { error: null, located: false };
       }
 
+      // Returned rather than shown from in here: a drop wants one banner for
+      // the batch, and the import list wants to say which file it was.
       const result = await createItemAction(projectId, {}, form);
-      if (result.error) setError(result.error);
+      return { error: result.error ?? null, located };
     },
     [createItemAction, projectId]
   );
@@ -907,15 +938,85 @@ export function Board({
     // how a browser tab runs out of memory on a laptop.
     let i = 0;
     for (const payload of payloads) {
-      await dropOne(payload, {
+      const outcome = await dropOne(payload, {
         // Cascaded, so a batch does not land as one card on top of another.
         x: Math.round(at.x - DEFAULT_WIDTH / 2 + i * 28),
         y: Math.round(at.y + i * 28),
         w: DEFAULT_WIDTH,
       });
+      if (outcome.error) setError(outcome.error);
       i += 1;
     }
     setBusy(null);
+    router.refresh();
+  };
+
+  // --- importing files ----------------------------------------------------
+  const [importing, setImporting] = useState(false);
+  const [importRows, setImportRows] = useState<ImportProgress[]>([]);
+  const [importRunning, setImportRunning] = useState(false);
+
+  /**
+   * A batch of files chosen from a dialog rather than dragged in.
+   *
+   * The same pipeline a drop uses, one `dropOne` per file in sequence - ten
+   * photographs through the resizer at once is how a tab runs out of memory -
+   * but laid out as a grid instead of cascaded. A drop lands where the hand
+   * let go, and the cascade says "these arrived together"; files chosen from
+   * a dialog have no such spot, and twenty in a stack is a deck somebody has
+   * to deal out before they can read any of it.
+   *
+   * Every spot still goes through findFreeSpot inside `layOutBatch`, so the
+   * grid bends around cards that are already on the board rather than landing
+   * on top of them.
+   */
+  const importFiles = async (files: File[]) => {
+    if (!files.length || importRunning) return;
+    setImportRunning(true);
+    setImportRows(files.map((f) => ({ name: f.name, status: "waiting" })));
+
+    const rect = surface.current?.getBoundingClientRect();
+    const topLeft = rect ? toBoard(rect.left, rect.top) : { x: 0, y: 0 };
+    const across = Math.max(
+      1,
+      rect ? Math.floor(rect.width / view.scale / (DEFAULT_WIDTH + GAP)) : 3
+    );
+    // Height is guessed at one card's worth: the images are not read yet, so
+    // there is nothing better to go on, and a row that turns out short only
+    // leaves a little more air under it.
+    const spots = layOutBatch(
+      files.map((_, n) => ({ id: String(n), h: 180 })),
+      { x: Math.round(topLeft.x + GAP), y: Math.round(topLeft.y + GAP) },
+      across,
+      DEFAULT_WIDTH,
+      occupied
+    );
+
+    for (let i = 0; i < files.length; i++) {
+      setImportRows((rows) =>
+        rows.map((r, n) => (n === i ? { ...r, status: "adding" } : r))
+      );
+      const outcome = await dropOne(
+        { file: files[i] },
+        { x: spots[i].x, y: spots[i].y, w: spots[i].w },
+        true
+      );
+      setImportRows((rows) =>
+        rows.map((r, n) =>
+          n === i
+            ? {
+                ...r,
+                status: outcome.error ? "failed" : "done",
+                detail:
+                  outcome.error ??
+                  (outcome.located ? "placed from photo" : undefined),
+              }
+            : r
+        )
+      );
+    }
+
+    setImportRunning(false);
     router.refresh();
   };
 
@@ -1140,6 +1241,13 @@ export function Board({
             <span className="ml-1.5 tabular-nums opacity-60">
               {offBoard.length}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setImporting(true)}
+            className="press rounded-xl px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink"
+          >
+            Import
           </button>
           {storedFrames && (
             <button
@@ -1848,6 +1956,19 @@ export function Board({
         />
       )}
 
+      {importing && (
+        <ImportSheet
+          rows={importRows}
+          running={importRunning}
+          miroHref={`/projects/${projectId}/import-board`}
+          onPick={(files) => void importFiles(files)}
+          onClose={() => {
+            setImporting(false);
+            setImportRows([]);
+          }}
+        />
+      )}
+
       {edited && (
         <CardEditor
           key={edited.id}
@@ -2353,6 +2474,122 @@ function FilterPanel({
         </button>
       )}
     </div>
+  );
+}
+
+/** One file's progress through an import. */
+type ImportProgress = {
+  name: string;
+  status: "waiting" | "adding" | "done" | "failed";
+  detail?: string;
+};
+
+/**
+ * Files chosen from a dialog rather than dragged.
+ *
+ * The board has taken dropped files since it existed, and dragging is still
+ * the quicker way - but nothing on the screen ever said so, and on a phone
+ * there is nothing to drag from and no second window to drag out of. The map
+ * has had an Import panel since the first photographs went in; this is the
+ * same door, on the board.
+ *
+ * What it does not carry is the map's question about location. There is
+ * nothing to ask here: everything that arrives on a board arrives unplaced,
+ * and saying so is the point rather than a disclaimer - the board is where
+ * material lives while nobody is claiming where it was.
+ */
+function ImportSheet({
+  rows,
+  running,
+  miroHref,
+  onPick,
+  onClose,
+}: {
+  rows: ImportProgress[];
+  running: boolean;
+  miroHref: string;
+  onPick: (files: File[]) => void;
+  onClose: () => void;
+}) {
+  const done = rows.filter((r) => r.status === "done").length;
+  const placed = rows.filter((r) => r.detail === "placed from photo").length;
+  const failed = rows.filter((r) => r.status === "failed").length;
+
+  return (
+    <Sheet title="Import" onClose={onClose}>
+      <p className="text-[13px] text-ink-secondary">
+        Photographs, sound, video, documents — as many at once as you like.
+        A photograph whose camera recorded where it stood keeps that reading
+        and appears on the map as well; everything else arrives as a card with
+        no location, and can be given one later.
+      </p>
+
+      <label className="press flex cursor-pointer flex-col items-center gap-1 rounded-xl border border-dashed border-rule px-4 py-6 text-center">
+        <span className="text-[13px] text-ink">
+          {running ? "Working…" : "Choose files"}
+        </span>
+        <span className="text-[11px] text-ink-muted">
+          or drag them straight onto the board
+        </span>
+        <input
+          type="file"
+          multiple
+          disabled={running}
+          className="hidden"
+          onChange={(e) => {
+            const files = [...(e.target.files ?? [])];
+            // Cleared so that choosing the same file again still fires.
+            e.target.value = "";
+            if (files.length) onPick(files);
+          }}
+        />
+      </label>
+
+      {rows.length > 0 && (
+        <>
+          <ul className="flex flex-col gap-0.5">
+            {rows.map((row, n) => (
+              <li
+                key={`${row.name}-${n}`}
+                className="flex items-baseline justify-between gap-2 text-[12px]"
+              >
+                <span className="truncate text-ink-secondary">{row.name}</span>
+                <span
+                  className={
+                    row.status === "failed"
+                      ? "shrink-0 text-red-600"
+                      : "shrink-0 text-ink-muted"
+                  }
+                >
+                  {row.status === "waiting"
+                    ? "waiting"
+                    : row.status === "adding"
+                      ? "adding…"
+                      : row.status === "done"
+                        ? (row.detail ?? "done")
+                        : (row.detail ?? "failed")}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {!running && (
+            <p className="text-[12px] text-ink-secondary">
+              {done} on the board
+              {placed > 0 ? `, ${placed} of them on the map too` : ""}
+              {failed > 0 ? `, ${failed} could not be added` : ""}.
+            </p>
+          )}
+        </>
+      )}
+
+      <p className="text-[11px] text-ink-muted">
+        A Miro board comes in through{" "}
+        <Link href={miroHref} className="underline hover:text-ink">
+          its own importer
+        </Link>
+        , which reads an extraction folder rather than files.
+      </p>
+    </Sheet>
   );
 }
 
