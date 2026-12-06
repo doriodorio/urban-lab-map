@@ -1372,6 +1372,16 @@ export function Board({
               articles, the terms, the comparisons. Make a card, or pull
               something in from the map to sit beside it.
             </p>
+            {/* Offered here rather than in the toolbar. It is a one-off
+                migration that only works where the extraction folder is, and
+                a permanent button for it would be clutter on every board
+                forever; the empty board is the one moment it is useful. */}
+            <Link
+              href={`/projects/${projectId}/import-board`}
+              className="press pointer-events-auto text-[13px] text-ink-secondary underline hover:text-ink"
+            >
+              Or import a Miro board
+            </Link>
           </div>
         )}
 
