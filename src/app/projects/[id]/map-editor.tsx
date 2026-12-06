@@ -6,6 +6,7 @@ import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { preparePhoto } from "./photo-import";
 import { PhotoLocation } from "./photo-location";
+import { PlaceByCoordinate } from "./place-by-coordinate";
 import { toVideoEmbed } from "@/lib/embed";
 import {
   IconPoint,
@@ -26,6 +27,7 @@ import {
 } from "@/lib/categories";
 import {
   asksPlacement,
+  isPersonsClaim,
   markStyle,
   surveyedGeometries,
 } from "@/lib/placement";
@@ -396,6 +398,9 @@ export function MapEditor({
   updateItemTagsAction,
   updateItemGeometryAction,
   placeAtPhotoLocationAction,
+  placeUnplacedItemAction,
+  restateCoordinateAction,
+  unplaceItemAction,
   createItemLinkAction,
   deleteItemLinkAction,
   setBaseMapAction,
@@ -453,6 +458,19 @@ export function MapEditor({
     lng: number,
     lat: number
   ) => Promise<ActionResult>;
+  placeUnplacedItemAction: (
+    itemId: string,
+    lng: number,
+    lat: number,
+    claim: "surveyed" | "about"
+  ) => Promise<ActionResult>;
+  restateCoordinateAction: (
+    itemId: string,
+    lng: number,
+    lat: number,
+    claim: "surveyed" | "about"
+  ) => Promise<ActionResult>;
+  unplaceItemAction: (itemId: string) => Promise<ActionResult>;
   createItemLinkAction: (
     itemId: string,
     otherItemId: string,
@@ -641,6 +659,76 @@ export function MapEditor({
     markersRef.current.get(item.id)?.setLngLat(point);
     mapRef.current?.easeTo({ center: point, duration: 600 });
     return null;
+  }
+
+  /**
+   * An item from the margin given its first coordinate.
+   *
+   * Nothing to put back if it fails and no marker to move on success - there
+   * was no pin until now. The map is sent to the new point so the placement
+   * can be seen rather than taken on trust, and the item stays selected.
+   */
+  async function placeByCoordinate(
+    item: Item,
+    point: [number, number],
+    claim: "surveyed" | "about"
+  ) {
+    const result = await placeUnplacedItemAction(
+      item.id,
+      point[0],
+      point[1],
+      claim
+    );
+    if (result.error) return result.error;
+    mapRef.current?.easeTo({ center: point, zoom: 17, duration: 800 });
+    return null;
+  }
+
+  /**
+   * A stated position corrected.
+   *
+   * The pin moves under the existing marker rather than waiting for the
+   * refresh, so the correction can be checked against the street it was
+   * supposed to be on. Any pending "Undo move" is dropped: it would now mean
+   * undoing to a position that this correction has superseded, which is not
+   * what the word promises.
+   */
+  async function restateCoordinate(
+    item: Item,
+    point: [number, number],
+    claim: "surveyed" | "about"
+  ) {
+    const result = await restateCoordinateAction(
+      item.id,
+      point[0],
+      point[1],
+      claim
+    );
+    if (result.error) return result.error;
+    if (lastMove?.itemId === item.id) setLastMove(null);
+    markersRef.current.get(item.id)?.setLngLat(point);
+    mapRef.current?.easeTo({ center: point, zoom: 17, duration: 800 });
+    return null;
+  }
+
+  /**
+   * A position withdrawn.
+   *
+   * The pin is taken off here rather than left to the refresh, because a mark
+   * still standing on the map after the location was removed is the one piece
+   * of feedback that would say the opposite of what happened. The panel stays
+   * open on the item, where it now offers the typing box again.
+   */
+  async function unplace(item: Item) {
+    setMoveError(null);
+    const result = await unplaceItemAction(item.id);
+    if (result.error) {
+      setMoveError(result.error);
+      return;
+    }
+    if (lastMove?.itemId === item.id) setLastMove(null);
+    markersRef.current.get(item.id)?.remove();
+    markersRef.current.delete(item.id);
   }
 
   const layerColor = (layerId: string | null) =>
@@ -1744,6 +1832,13 @@ export function MapEditor({
             originalPoint={originalPoints[selectedItem.id] ?? null}
             onReturn={() => returnToOriginal(selectedItem)}
             onPlaceAtPhoto={(point) => placeAtPhoto(selectedItem, point)}
+            onPlaceByCoordinate={(point, claim) =>
+              placeByCoordinate(selectedItem, point, claim)
+            }
+            onRestateCoordinate={(point, claim) =>
+              restateCoordinate(selectedItem, point, claim)
+            }
+            onUnplace={() => unplace(selectedItem)}
             onMove={() => {
               setMovingItemId(selectedItem.id);
               setSelectedItemId(null);
@@ -3777,6 +3872,9 @@ function ItemDetail({
   originalPoint,
   onReturn,
   onPlaceAtPhoto,
+  onPlaceByCoordinate,
+  onRestateCoordinate,
+  onUnplace,
   onClose,
 }: {
   item: Item;
@@ -3821,9 +3919,19 @@ function ItemDetail({
   originalPoint: [number, number] | null;
   onReturn: () => Promise<void>;
   onPlaceAtPhoto: (point: [number, number]) => Promise<string | null>;
+  onPlaceByCoordinate: (
+    point: [number, number],
+    claim: "surveyed" | "about"
+  ) => Promise<string | null>;
+  onRestateCoordinate: (
+    point: [number, number],
+    claim: "surveyed" | "about"
+  ) => Promise<string | null>;
+  onUnplace: () => Promise<void>;
   onClose: () => void;
 }) {
   const [returning, setReturning] = useState(false);
+  const [unplacing, setUnplacing] = useState(false);
   const [layerId, setLayerId] = useState(item.layer_id ?? "");
   const [savingLayer, setSavingLayer] = useState(false);
   // "" is the automatic setting - the guess from the item's type. It is a real
@@ -4183,10 +4291,13 @@ function ItemDetail({
         </p>
 
         {!item.geometry ? (
-          <p className="text-xs text-ink-muted">
-            No location — shown in the margin beside the map, in the order it
-            was added
-          </p>
+          <div className="flex flex-col gap-0.5">
+            <p className="text-xs text-ink-muted">
+              No location — shown in the margin beside the map, in the order it
+              was added
+            </p>
+            <PlaceByCoordinate onPlace={onPlaceByCoordinate} />
+          </div>
         ) : item.geometry.type === "Point" ? (
           <div className="flex flex-col gap-0.5">
             <p className="text-xs text-ink-muted">
@@ -4200,6 +4311,48 @@ function ItemDetail({
             >
               Move on the map
             </button>
+            {/* Correcting and withdrawing are offered only for a position
+                somebody stated, which is the one kind that can be restated or
+                taken back without destroying a reading. A measured point has
+                "Move on the map" above and, for a photograph, its own way
+                back. See `isPersonsClaim`. */}
+            {isPersonsClaim(item.located_by) && (
+              <div className="flex flex-col items-start gap-1">
+                <PlaceByCoordinate
+                  key={item.geometry.coordinates.join(",")}
+                  onPlace={onRestateCoordinate}
+                  label="Type a corrected coordinate"
+                  action="Correct it"
+                  current={[
+                    item.geometry.coordinates[0],
+                    item.geometry.coordinates[1],
+                  ]}
+                  initialClaim={
+                    item.located_by === "about" ? "about" : "surveyed"
+                  }
+                />
+                <button
+                  type="button"
+                  disabled={unplacing}
+                  onClick={async () => {
+                    if (
+                      !(await askConfirm(
+                        "Take the location off this item?\n\nIt goes back to the margin beside the map, with the rest of the material that has no position. This coordinate is not kept — write it down first if you want it.",
+                        { ok: "Take it off", danger: true }
+                      ))
+                    ) {
+                      return;
+                    }
+                    setUnplacing(true);
+                    await onUnplace();
+                    setUnplacing(false);
+                  }}
+                  className="press rounded-lg border border-rule px-3 py-1.5 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50"
+                >
+                  {unplacing ? "Taking it off…" : "Take the location off"}
+                </button>
+              </div>
+            )}
             {originalPoint && (
               <div className="flex flex-col items-start gap-1">
                 <p className="text-xs text-ink-muted">

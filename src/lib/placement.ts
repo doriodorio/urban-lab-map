@@ -138,6 +138,30 @@ export function surveyedGeometries(
     .filter((g): g is Geometry => g !== null);
 }
 
+/**
+ * Whether a position is something a person stated rather than something an
+ * instrument measured.
+ *
+ * 'surveyed' and 'about' are said out loud; null predates the question and in
+ * practice means a pin somebody dropped by eye. 'photo', 'device' and 'moved'
+ * each carry a reading instead, and the two operations that rewrite a
+ * coordinate outright - typing a corrected one, taking one off - would
+ * replace or discard that reading with nothing to recover it from. Those are
+ * moved on the map instead, which demotes the claim to 'moved' and keeps the
+ * original position, and a photograph's own reading can be restored from the
+ * file it never left.
+ *
+ * So: a person's claim can be restated or withdrawn; an instrument's reading
+ * can only be moved or restored. 'unplaced' is neither, having no position to
+ * restate.
+ *
+ * The same rule is enforced in the database by `restateCoordinate` and
+ * `unplaceItem`, which filter on these values; the two have to agree.
+ */
+export function isPersonsClaim(located: string | null): boolean {
+  return located === "surveyed" || located === "about" || located === null;
+}
+
 /** An item with no location at all, shown in the margin rather than on the map. */
 export function isUnplaced(item: { geometry: unknown }): boolean {
   return item.geometry === null;

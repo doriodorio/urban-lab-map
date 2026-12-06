@@ -19,6 +19,9 @@ import {
   updateItemTags,
   updateItemGeometry,
   placeAtPhotoLocation,
+  placeUnplacedItem,
+  restateCoordinate,
+  unplaceItem,
   createItemLink,
   deleteItemLink,
   setBaseMap,
@@ -192,6 +195,9 @@ export default async function ProjectMapPage({
       updateItemTagsAction={updateItemTags.bind(null, project.id)}
       updateItemGeometryAction={updateItemGeometry.bind(null, project.id)}
       placeAtPhotoLocationAction={placeAtPhotoLocation.bind(null, project.id)}
+      placeUnplacedItemAction={placeUnplacedItem.bind(null, project.id)}
+      restateCoordinateAction={restateCoordinate.bind(null, project.id)}
+      unplaceItemAction={unplaceItem.bind(null, project.id)}
       createItemLinkAction={createItemLink.bind(null, project.id)}
       deleteItemLinkAction={deleteItemLink.bind(null, project.id)}
       setBaseMapAction={setBaseMap.bind(null, project.id)}

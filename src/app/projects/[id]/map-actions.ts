@@ -360,6 +360,190 @@ export async function createItem(
   return { success: true };
 }
 
+/**
+ * Giving an item with no coordinate its first one.
+ *
+ * Until this existed, an item that arrived unplaced stayed unplaced forever.
+ * `updateItemGeometry` below refuses anything whose geometry is not already a
+ * Point - correctly, since its job is moving an existing pin and demoting the
+ * claim that pin was making - and nothing else wrote a geometry after an item
+ * was created. So a board import, or a photograph from a camera with no GPS,
+ * landed in the margin strip and could only be placed by deleting it and
+ * making it again.
+ *
+ * The claim is the whole point of a separate action. A coordinate that
+ * someone typed in is 'surveyed' or 'about' and can never be anything else:
+ * nothing measured it. Keeping this apart from the move path means neither
+ * can be mistaken for the other, and means the move path's rule - that a
+ * dragged instrument reading becomes 'moved' - is not quietly reachable by an
+ * item that never had a reading to demote.
+ */
+export async function placeUnplacedItem(
+  projectId: string,
+  itemId: string,
+  lng: number,
+  lat: number,
+  claim: "surveyed" | "about"
+): Promise<ActionResult> {
+  if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
+    return { error: "Invalid coordinates." };
+  }
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return { error: "Coordinates out of range." };
+  }
+  if (claim !== "surveyed" && claim !== "about") {
+    return { error: "A typed coordinate can only be surveyed or about." };
+  }
+
+  const supabase = await createClient();
+
+  // `is("geometry", null)` is the guard that matters: it is what keeps this
+  // off items that already have a position, whose claim is someone else's to
+  // change. Done as a condition on the write rather than a read-then-write so
+  // that two people placing the same item cannot both succeed.
+  const { error, count } = await supabase
+    .from("items")
+    .update(
+      { geometry: { type: "Point", coordinates: [lng, lat] }, located_by: claim },
+      { count: "exact" }
+    )
+    .eq("id", itemId)
+    .eq("project_id", projectId)
+    .is("geometry", null)
+    .is("deleted_at", null);
+
+  if (error) return { error: error.message };
+  if (!count) {
+    return {
+      error:
+        "That item already has a location — move it on the map instead.",
+    };
+  }
+
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath(`/projects/${projectId}/board`);
+  return { success: true };
+}
+
+/**
+ * The placements a person stated, as a filter on a write.
+ *
+ * The companion of `isPersonsClaim` in src/lib/placement.ts, which is the
+ * same rule in the browser and carries the reasoning. Written as a PostgREST
+ * `or` so that it is a condition on the update rather than something checked
+ * beforehand: an item whose claim changed in between is then left alone
+ * instead of quietly overwritten.
+ */
+const PERSONS_OWN_CLAIM = "located_by.in.(surveyed,about),located_by.is.null";
+
+/**
+ * A typed coordinate corrected.
+ *
+ * The same box that places an item out of the margin, offered again once it
+ * is placed, because the mistake it exists for does not stop happening after
+ * the first save: two digits transposed, a decimal point one place out, the
+ * right street and the wrong end of it. Until this existed the only remedy
+ * was to drag the pin by eye, which answers a wrong stated position with a
+ * guessed one and loses the fact that anybody stated anything.
+ *
+ * Point to point, so the `items_keep_original_placement` trigger fires and
+ * records where the pin was before the correction. That is deliberate: the
+ * panel's "Return to original position" then works on a corrected coordinate
+ * without any further code, and the superseded position stays readable only
+ * to the project's members.
+ */
+export async function restateCoordinate(
+  projectId: string,
+  itemId: string,
+  lng: number,
+  lat: number,
+  claim: "surveyed" | "about"
+): Promise<ActionResult> {
+  if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
+    return { error: "Invalid coordinates." };
+  }
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return { error: "Coordinates out of range." };
+  }
+  if (claim !== "surveyed" && claim !== "about") {
+    return { error: "A typed coordinate can only be surveyed or about." };
+  }
+
+  const supabase = await createClient();
+  const { error, count } = await supabase
+    .from("items")
+    .update(
+      {
+        geometry: { type: "Point", coordinates: [lng, lat] },
+        located_by: claim,
+      },
+      { count: "exact" }
+    )
+    .eq("id", itemId)
+    .eq("project_id", projectId)
+    .eq("geometry->>type", "Point")
+    .or(PERSONS_OWN_CLAIM)
+    .is("deleted_at", null);
+
+  if (error) return { error: error.message };
+  if (!count) {
+    return {
+      error:
+        "Only a stated position can be retyped — a measured one is moved on the map.",
+    };
+  }
+
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath(`/projects/${projectId}/board`);
+  return { success: true };
+}
+
+/**
+ * A location withdrawn: the item goes back to the margin.
+ *
+ * The counterpart to `placeUnplacedItem`, and both exist for one reason - a
+ * claim about where something is has to be as easy to take back as it was to
+ * make, or an archive fills up with positions nobody will stand behind and
+ * nobody can remove, which is worse than material with no position at all.
+ * The margin is where that material belongs and is already drawn.
+ *
+ * The coordinate is not kept. The trigger that saves a moved point's original
+ * fires only point to point, so there is nowhere to record it - and that is
+ * the right behaviour here rather than a gap to close later: a location is
+ * sometimes taken off precisely so that the item stops saying where somebody
+ * was, and a withdrawal that quietly kept the coordinate for the project's
+ * members to read would not be a withdrawal. The confirmation says so in
+ * those words before anything is written.
+ *
+ * Points only. A line or a region is a drawing, and nothing types one back.
+ */
+export async function unplaceItem(
+  projectId: string,
+  itemId: string
+): Promise<ActionResult> {
+  const supabase = await createClient();
+  const { error, count } = await supabase
+    .from("items")
+    .update({ geometry: null, located_by: "unplaced" }, { count: "exact" })
+    .eq("id", itemId)
+    .eq("project_id", projectId)
+    .eq("geometry->>type", "Point")
+    .or(PERSONS_OWN_CLAIM)
+    .is("deleted_at", null);
+
+  if (error) return { error: error.message };
+  if (!count) {
+    return {
+      error:
+        "Only a stated position can be taken off — a measured one is moved on the map.",
+    };
+  }
+
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath(`/projects/${projectId}/board`);
+  return { success: true };
+}
+
 export async function updateItemGeometry(
   projectId: string,
   itemId: string,
