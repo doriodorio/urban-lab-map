@@ -532,6 +532,17 @@ export function Board({
     // Only the background pans. A card handles its own pointer and stops the
     // event, so this never fires for one.
     if (e.button !== 0) return;
+    // Nor does anything that can be pressed. A link or a button laid over the
+    // board - the empty board's own two - does not stop the event, and the
+    // pan below takes the pointer captive: with capture set the browser
+    // retargets the click to this surface, so the link is never told it was
+    // pressed and the press does nothing at all. Leaving the press alone
+    // costs a pan that began on a button, which nobody means.
+    if (
+      (e.target as HTMLElement).closest?.("a, button, input, select, textarea")
+    ) {
+      return;
+    }
     touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     setSelected(null);
     frames.setSelected(null);
