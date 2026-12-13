@@ -9,6 +9,7 @@ import {
   overruns,
   parseBoard,
   summarise,
+  type MiroLink,
   type PlacedFrame,
 } from "@/lib/miro-board";
 
@@ -24,10 +25,17 @@ import {
  * to move through a clipboard, and a transcription slip in an interview is
  * not a typo, it is a misquotation of a person.
  *
- * The path is a constant. Nothing about it comes from the request, so there
- * is no directory for anyone to traverse. On Vercel /backups/ is not
- * deployed, so the page finds nothing and says so: the tool is local by
- * construction rather than by a flag somebody can set wrongly.
+ * WHICH EXTRACTION
+ *
+ * There is more than one now - the חסד board and קבוצה 2 - and there will be
+ * one per group per semester, so the folder is chosen rather than compiled
+ * in. What arrives from the request is a name, never a path: the server lists
+ * the extractions it can see, and a name that is not in that list is refused
+ * before any file is opened. So ".." buys nothing - it is not a path segment
+ * being joined, it is a key that has to match something already found on
+ * disk. On Vercel /backups/ is not deployed, so the list is empty and the
+ * page says so: the tool is local by construction rather than by a flag
+ * somebody can set wrongly.
  *
  * WHAT RUNS AS WHOM
  *
@@ -38,26 +46,116 @@ import {
  * introduces one.
  */
 
-const EXTRACTION = path.join(
-  "backups",
-  "miro-chesed-2026-12-05",
-  "frames"
-);
+const BACKUPS = "backups";
+
+/** One extraction folder, as the chooser shows it. */
+export type Extraction = {
+  /** The folder's own name, which is what the request sends back. */
+  slug: string;
+  /** How many .md files it holds. */
+  files: number;
+  /** Connectors in its links.json, or 0 if it has none. */
+  links: number;
+};
 
 /**
- * The connectors worth importing, as pairs of Miro ids.
+ * Every extraction on this machine.
  *
- * One, of the fifteen on the board. Four are inside the three personal
- * wandering frames the import skips, six inside untitled frames outside its
- * scope, one is a self-loop Miro recorded as start and end on the same text
- * area, and three join items that sit in no frame. This pair is two typology
- * stickies on Malchei Yisrael - "ליד change, בנקים" and "גדרות" - and the
- * students drew the line themselves.
- *
- * Kept here rather than in the extraction because it is one pair and the
- * reasoning about the other fourteen is in that folder's README.
+ * An extraction is a folder under /backups/ with a frames/ subfolder of
+ * markdown in it. That is the whole convention - no manifest, no registry -
+ * because the folders are made by hand next to the board they came from, and
+ * a registry is one more thing to forget to update.
  */
-const LINKS = [{ a: "3458764692569900341", b: "3458764692569900342" }];
+export async function listExtractions(): Promise<Extraction[]> {
+  const root = path.join(process.cwd(), BACKUPS);
+  let entries: string[];
+  try {
+    entries = await fs.readdir(root);
+  } catch {
+    return [];
+  }
+
+  const found: Extraction[] = [];
+  for (const slug of entries.sort()) {
+    const frames = path.join(root, slug, "frames");
+    let names: string[];
+    try {
+      names = (await fs.readdir(frames)).filter((n) => n.endsWith(".md"));
+    } catch {
+      continue;
+    }
+    if (names.length === 0) continue;
+    found.push({ slug, files: names.length, links: await countLinks(slug) });
+  }
+  return found;
+}
+
+async function countLinks(slug: string): Promise<number> {
+  const links = await readLinks(slug);
+  return links.length;
+}
+
+/**
+ * A folder's connectors.
+ *
+ * links.json sits beside frames/, not inside it, because it is about the
+ * board rather than about any one frame - and because the frames reader takes
+ * every .md file it finds, so a file in there would have to be a frame.
+ *
+ * Missing is normal and not an error: a board can have no connectors worth
+ * keeping. Malformed is not reported here either, deliberately - a links file
+ * that will not parse should not stop the writing from being imported, which
+ * is the part that matters. The preview shows the count, so nought where you
+ * expected some is visible before anything is written.
+ */
+async function readLinks(slug: string): Promise<MiroLink[]> {
+  let text: string;
+  try {
+    text = await fs.readFile(
+      path.join(process.cwd(), BACKUPS, slug, "links.json"),
+      "utf8"
+    );
+  } catch {
+    return [];
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+
+  const raw =
+    parsed && typeof parsed === "object" && Array.isArray((parsed as { links?: unknown }).links)
+      ? ((parsed as { links: unknown[] }).links)
+      : Array.isArray(parsed)
+        ? parsed
+        : [];
+
+  const links: MiroLink[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const { a, b, note } = entry as { a?: unknown; b?: unknown; note?: unknown };
+    if (typeof a !== "string" || typeof b !== "string") continue;
+    links.push({ a, b, note: typeof note === "string" && note.length > 0 ? note : undefined });
+  }
+  return links;
+}
+
+/**
+ * The chosen folder, or nothing.
+ *
+ * `slug` has to be one of the folders listed above. It is never joined into a
+ * path before that check, so a name with a separator or a `..` in it does not
+ * reach the filesystem - it simply fails to match.
+ */
+async function resolve(slug: string | undefined): Promise<Extraction | null> {
+  const all = await listExtractions();
+  if (all.length === 0) return null;
+  if (!slug) return all.length === 1 ? all[0] : null;
+  return all.find((e) => e.slug === slug) ?? null;
+}
 
 export type ImportReport = {
   error?: string;
@@ -68,8 +166,11 @@ export type ImportReport = {
   failures: string[];
 };
 
-async function readExtraction() {
-  const dir = path.join(process.cwd(), EXTRACTION);
+async function readExtraction(slug: string | undefined) {
+  const chosen = await resolve(slug);
+  if (!chosen) return null;
+
+  const dir = path.join(process.cwd(), BACKUPS, chosen.slug, "frames");
   let names: string[];
   try {
     names = (await fs.readdir(dir)).filter((n) => n.endsWith(".md")).sort();
@@ -82,7 +183,7 @@ async function readExtraction() {
   for (const name of names) {
     files.push({ name, text: await fs.readFile(path.join(dir, name), "utf8") });
   }
-  return files;
+  return { slug: chosen.slug, files, links: await readLinks(chosen.slug) };
 }
 
 /**
@@ -92,23 +193,34 @@ async function readExtraction() {
  * anything sent back from the browser, for the same reason importProjects
  * re-checks its rows: what the page parsed is a convenience, not a promise.
  */
-export async function previewImport(): Promise<
+export async function previewImport(slug?: string): Promise<
   | { error: string }
   | {
+      slug: string;
       frames: PlacedFrame[];
       summary: ReturnType<typeof summarise>;
       skipped: number;
       links: number;
+      /** Connectors in the file, including the ones with no end to attach to. */
+      linksOnBoard: number;
+      /** Labelled connectors, whose label becomes the link's note. */
+      linksLabelled: number;
     }
 > {
-  const files = await readExtraction();
-  if (!files) {
+  const extraction = await readExtraction(slug);
+  if (!extraction) {
+    const all = await listExtractions();
     return {
-      error: `No extraction found at ${EXTRACTION}. It is gitignored, so it exists only on the machine it was made on.`,
+      error:
+        all.length === 0
+          ? `No extraction found under /${BACKUPS}/. Extractions are gitignored, so they exist only on the machine they were made on.`
+          : slug
+            ? `There is no extraction called "${slug}".`
+            : "Choose which extraction to import.",
     };
   }
 
-  const board = parseBoard(files, LINKS);
+  const board = parseBoard(extraction.files, extraction.links);
   const frames = layOutBoard(board);
 
   const bad = overruns(frames);
@@ -117,14 +229,20 @@ export async function previewImport(): Promise<
   }
 
   return {
+    slug: extraction.slug,
     frames,
     summary: summarise(frames),
     skipped: board.skipped.length,
     links: board.links.length,
+    linksOnBoard: extraction.links.length,
+    linksLabelled: board.links.filter((l) => l.note).length,
   };
 }
 
-export async function importBoard(projectId: string): Promise<ImportReport> {
+export async function importBoard(
+  projectId: string,
+  slug?: string
+): Promise<ImportReport> {
   const empty = { framesCreated: 0, itemsCreated: 0, linksCreated: 0, failures: [] };
 
   const supabase = await createClient();
@@ -135,12 +253,17 @@ export async function importBoard(projectId: string): Promise<ImportReport> {
     return { ...empty, error: "You are signed out. Sign in and try again." };
   }
 
-  const files = await readExtraction();
-  if (!files) {
-    return { ...empty, error: `No extraction found at ${EXTRACTION}.` };
+  const extraction = await readExtraction(slug);
+  if (!extraction) {
+    return {
+      ...empty,
+      error: slug
+        ? `There is no extraction called "${slug}".`
+        : "No extraction was chosen.",
+    };
   }
 
-  const board = parseBoard(files, LINKS);
+  const board = parseBoard(extraction.files, extraction.links);
   const frames = layOutBoard(board);
 
   const bad = overruns(frames);
@@ -261,7 +384,7 @@ export async function importBoard(projectId: string): Promise<ImportReport> {
     const [item_a, item_b] = [a, b].sort();
     const { error } = await supabase
       .from("item_links")
-      .insert({ item_a, item_b });
+      .insert({ item_a, item_b, note: link.note ?? null });
     if (error) report.failures.push(`link ${link.a}–${link.b}: ${error.message}`);
     else report.linksCreated += 1;
   }
@@ -300,7 +423,10 @@ export type UndoReport = {
  * Frames are matched by name against what the extraction would produce now,
  * so a frame the group drew themselves is never caught.
  */
-export async function undoImport(projectId: string): Promise<UndoReport> {
+export async function undoImport(
+  projectId: string,
+  slug?: string
+): Promise<UndoReport> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -309,11 +435,17 @@ export async function undoImport(projectId: string): Promise<UndoReport> {
     return { itemsRemoved: 0, framesRemoved: 0, error: "You are signed out. Sign in and try again." };
   }
 
-  const files = await readExtraction();
-  if (!files) {
-    return { itemsRemoved: 0, framesRemoved: 0, error: `No extraction found at ${EXTRACTION}.` };
+  const extraction = await readExtraction(slug);
+  if (!extraction) {
+    return {
+      itemsRemoved: 0,
+      framesRemoved: 0,
+      error: slug
+        ? `There is no extraction called "${slug}".`
+        : "No extraction was chosen, so there is no list of frame names to match.",
+    };
   }
-  const names = layOutBoard(parseBoard(files, LINKS))
+  const names = layOutBoard(parseBoard(extraction.files, extraction.links))
     .map((f) => f.name)
     .filter((n) => n.length > 0);
 
