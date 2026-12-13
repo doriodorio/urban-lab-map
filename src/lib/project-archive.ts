@@ -180,12 +180,82 @@ export async function buildArchive(
   const layerById = new Map(layers.map((l) => [l.id, l]));
 
   const itemIds = items.map((i) => i.id);
-  const { data: linkRows } = itemIds.length
+  // What the file will actually contain, so a link or a thread step that
+  // points outside it can be dropped rather than written as a dangling id.
+  const inArchive = new Set(itemIds);
+  const { data: linkRowsRaw, error: linksError } = itemIds.length
     ? await supabase
         .from("item_links")
         .select("item_a, item_b, note")
         .in("item_a", itemIds)
-    : { data: [] };
+    : { data: [], error: null };
+
+  if (linksError) {
+    return { status: 500, message: `Export failed: ${linksError.message}` };
+  }
+
+  // Both ends, not one.
+  //
+  // Filtering on item_a alone lets through a link whose other end is a
+  // trashed item, so the file carries a pair pointing at an id that is
+  // nowhere in it - half a relationship, and unreadable to anything that
+  // tries to follow it. The archive import found this the first time it read
+  // a real file: one of שושן's ten links had an end that was never there.
+  //
+  // Dropped here rather than with a second `.in("item_b", ...)`, which is
+  // what this was at first and which quietly emptied the links of every
+  // large project: PostgREST puts those ids in the query string, and two
+  // lists of 490 uuids is about 37KB of URL. The request failed, and because
+  // the error was not read, the export went on to write a file with no links
+  // in it at all and no sign that anything had gone wrong. Hence the check
+  // above, too.
+  const linkRows = (linkRowsRaw ?? []).filter((l) => inArchive.has(l.item_b));
+
+  // Threads.
+  //
+  // A thread is the one thing in this project that is purely the group's
+  // argument: the items are what they found, and the thread is the order
+  // they decided to walk somebody through them, with the narration that
+  // explains why each step follows the last. An archive that carried the
+  // findings but not the telling would keep the evidence and lose the
+  // reading of it.
+  //
+  // Fetched in two queries rather than a nested select so that a thread
+  // whose steps fail to load is visible as an error rather than as a thread
+  // that happens to be empty.
+  const { data: threadRows, error: threadsError } = await supabase
+    .from("threads")
+    .select("id, name, description, created_at")
+    .eq("project_id", id)
+    .order("created_at");
+
+  const threadIds = (threadRows ?? []).map((t) => t.id);
+  const { data: stepRows, error: stepsError } = threadIds.length
+    ? await supabase
+        .from("thread_items")
+        .select("thread_id, item_id, order_index, narration")
+        .in("thread_id", threadIds)
+        .order("order_index")
+    : { data: [], error: null };
+
+  if (threadsError || stepsError) {
+    return {
+      status: 500,
+      message: `Export failed: ${(threadsError ?? stepsError)?.message}`,
+    };
+  }
+
+  // A step pointing at a trashed item is dropped, for the same reason the
+  // trashed item itself is: the file should not carry work the group
+  // believes it deleted. The remaining steps keep their order, which is what
+  // order_index is for - the numbers need not be contiguous.
+  const stepsByThread = new Map<string, typeof stepRows>();
+  for (const step of stepRows ?? []) {
+    if (!inArchive.has(step.item_id)) continue;
+    const list = stepsByThread.get(step.thread_id) ?? [];
+    list.push(step);
+    stepsByThread.set(step.thread_id, list);
+  }
 
   // Trashed items are left out. They are recoverable inside the app, and a
   // file that quietly contains work the group believes it deleted is not an
@@ -252,6 +322,7 @@ export async function buildArchive(
         placed: features.filter((f) => f.geometry !== null).length,
         unplaced: features.filter((f) => f.geometry === null).length,
         layers: layers.length,
+        threads: (threadRows ?? []).length,
         files: files.size,
       },
       /**
@@ -261,6 +332,8 @@ export async function buildArchive(
       location_claims: PLACEMENT_MEANINGS,
       media_note:
         "Each media entry carries a `url` on Supabase and a `file` path. The path is where scripts/backup.mjs writes that same file, and also where it sits inside the ZIP download of this project, so either pairing is a complete archive that needs no account and no network. A null `file` is material hosted elsewhere, such as an embedded video.",
+      threads_note:
+        "An archive written before 2026-12-13 has no `threads` key at all, rather than an empty one. A reader should treat the key as optional and say the tours are absent, not that there were none.",
       unplaced_note:
         "A feature with a null geometry has no location at all - a reading, a general source, a note on method. It was never given a coordinate, and none is invented here.",
       /**
@@ -277,6 +350,24 @@ export async function buildArchive(
         id: l.id,
         name: l.name,
         color: l.color,
+      })),
+      /**
+       * The guided tours, in order, by item id - the same ids `links` uses
+       * and the same ids the features carry, so a reader can re-join all
+       * three without guessing.
+       *
+       * `narration` is the group's own writing and is the reason a thread is
+       * worth archiving at all. A step whose item was trashed is not here.
+       */
+      threads: (threadRows ?? []).map((t) => ({
+        id: t.id,
+        name: t.name,
+        description: t.description,
+        steps: (stepsByThread.get(t.id) ?? []).map((s) => ({
+          item: s.item_id,
+          order: s.order_index,
+          narration: s.narration,
+        })),
       })),
     },
   };

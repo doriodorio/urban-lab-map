@@ -1,23 +1,32 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { previewImport } from "./actions";
+import { listExtractions, previewImport } from "./actions";
 import { ImportBoardForm } from "./import-board-form";
 
 /**
- * A one-off migration, given a page because it should be looked at first.
+ * Bringing a board's writing in, given a page because it should be looked at
+ * first.
  *
- * Forty-seven cards is more than anybody checks after the fact. So the page
- * reads the extraction, lays it out, counts what it found and shows the
- * arrangement frame by frame before offering a button. If the numbers look
- * wrong here, nothing has been written yet.
+ * Forty-seven cards was more than anybody checks after the fact, and קבוצה 2
+ * is five hundred. So the page reads the chosen extraction, lays it out,
+ * counts what it found and shows the arrangement frame by frame before
+ * offering a button. If the numbers look wrong here, nothing has been written
+ * yet.
+ *
+ * Which extraction is a search param rather than a state: it is a page you
+ * arrive at, look at, and either run or leave, so the chosen folder belongs
+ * in the URL where a reload keeps it and the back button undoes it.
  */
 export default async function ImportBoardPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ from?: string }>;
 }) {
   const { id } = await params;
+  const { from } = await searchParams;
   const supabase = await createClient();
   const {
     data: { user },
@@ -37,7 +46,8 @@ export default async function ImportBoardPage({
     notFound();
   }
 
-  const preview = await previewImport();
+  const extractions = await listExtractions();
+  const preview = await previewImport(from);
 
   // Shown so a second run is refused here rather than discovered halfway in.
   const { count: framesAlready } = await supabase
@@ -71,6 +81,44 @@ export default async function ImportBoardPage({
         </p>
       </header>
 
+      {extractions.length > 1 && (
+        <nav className="flex flex-col gap-2">
+          <p className="text-[11px] uppercase tracking-wide text-ink-muted">
+            Extraction
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {extractions.map((extraction) => {
+              const chosen =
+                !("error" in preview) && preview.slug === extraction.slug;
+              return (
+                <Link
+                  key={extraction.slug}
+                  href={`/projects/${id}/import-board?from=${encodeURIComponent(
+                    extraction.slug
+                  )}`}
+                  aria-current={chosen ? "true" : undefined}
+                  className={`press rounded-md border px-3 py-2 text-sm ${
+                    chosen
+                      ? "border-ink bg-ink text-paper"
+                      : "border-rule bg-card"
+                  }`}
+                >
+                  {extraction.slug}
+                  <span
+                    className={`ml-2 text-[12px] tabular-nums ${
+                      chosen ? "opacity-70" : "text-ink-muted"
+                    }`}
+                  >
+                    {extraction.files} files
+                    {extraction.links > 0 ? ` · ${extraction.links} links` : ""}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
       {"error" in preview ? (
         <div className="rounded-md border border-rule bg-card p-4 text-sm text-ink-secondary">
           {preview.error}
@@ -78,9 +126,12 @@ export default async function ImportBoardPage({
       ) : (
         <ImportBoardForm
           projectId={id}
+          slug={preview.slug}
           summary={preview.summary}
           skipped={preview.skipped}
           links={preview.links}
+          linksOnBoard={preview.linksOnBoard}
+          linksLabelled={preview.linksLabelled}
           framesAlready={framesAlready ?? 0}
           frames={preview.frames.map((frame) => ({
             name: frame.name,

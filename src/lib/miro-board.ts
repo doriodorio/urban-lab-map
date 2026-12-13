@@ -245,9 +245,25 @@ export type MiroFrame = {
   images: string[];
 };
 
+/**
+ * A connector, as the extraction's links.json records one.
+ *
+ * `note` is the connector's own label, which Miro lets you write along the
+ * line. One edge on the קבוצה 2 board carries one; item_links has a note
+ * column, so it survives the import.
+ *
+ * Direction is deliberately absent. 139 of that board's 209 connectors have
+ * an arrowhead and the group used it to mean something, but item_links is an
+ * unordered pair with a check constraint that sorts its two ends, so there is
+ * nowhere to put it. Recording it as text in the note would make a label out
+ * of something that is not one. The import counts the arrows it is dropping
+ * and says so, which is the honest thing a schema can do here.
+ */
+export type MiroLink = { a: string; b: string; note?: string };
+
 export type MiroBoard = {
   frames: MiroFrame[];
-  links: { a: string; b: string }[];
+  links: MiroLink[];
   /** Everything the parser chose not to import, and why. */
   skipped: { miroId: string; reason: string }[];
 };
@@ -467,7 +483,7 @@ export function parseFrameFile(
 
 export function parseBoard(
   files: { name: string; text: string }[],
-  links: { a: string; b: string }[] = []
+  links: MiroLink[] = []
 ): MiroBoard {
   const frames: MiroFrame[] = [];
   const skipped: { miroId: string; reason: string }[] = [];
@@ -478,10 +494,16 @@ export function parseBoard(
     skipped.push(...parsed.skipped);
   }
 
-  // Only a link with both ends present can be made. On this board that is
-  // one of fifteen: four are inside the wandering frames the import skips,
-  // six inside untitled frames outside its scope, one is a self-loop, and
-  // three join items that sit in no frame.
+  // Only a link with both ends present can be made, and only an item the
+  // parser kept has an end. An extraction's links.json lists every connector
+  // on its board, including the ones running to a photograph, to an empty
+  // sticky, or into a frame this import does not take, so the filtering
+  // happens here rather than in the file: the file records the board, this
+  // records what can be built from it.
+  //
+  // On the חסד board that was one connector of fifteen. On קבוצה 2 it is 178
+  // of 209, and two of its frames are rhizomatic maps that are nothing but
+  // their edges.
   const known = new Set(frames.flatMap((f) => f.items.map((i) => i.miroId)));
   const usable = links.filter((l) => known.has(l.a) && known.has(l.b) && l.a !== l.b);
 
