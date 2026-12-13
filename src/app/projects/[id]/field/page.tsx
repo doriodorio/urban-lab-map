@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { isProjectId } from "@/lib/project-id";
 import { createClient } from "@/lib/supabase/server";
 import { createItem } from "../map-actions";
 import { FieldCapture } from "./field-capture";
@@ -28,6 +29,12 @@ export default async function FieldPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+
+  // Not a uuid, so not a project. See lib/project-id.ts: without this
+  // a typo in the address becomes a 500 about running a migration.
+  if (!isProjectId(id)) {
+    notFound();
+  }
   const supabase = await createClient();
   const {
     data: { user },
