@@ -78,8 +78,43 @@ function toggled(set: Set<string>, value: string) {
   return next;
 }
 
+/**
+ * How far out the view may be zoomed.
+ *
+ * MIN_SCALE is the floor for a board you can already see: below it a card is
+ * a smear and zooming further only loses your place. But it is a floor, not a
+ * limit on how big a board can be, and Fit used to clamp to it - which meant
+ * that on a board wider than MIN_SCALE could show, the button marked Fit did
+ * not fit, and the zoom-out button sat disabled at 15% with four screens of
+ * cards off the right-hand edge. The קבוצה 2 import is 25,610 board units
+ * across; at 15% that is 3,841 pixels of a 800-pixel window.
+ *
+ * So the floor gives way to the content: it is MIN_SCALE, or whatever the
+ * board needs to be seen whole, whichever is smaller. ABSOLUTE_MIN is there
+ * so that a stray enormous coordinate cannot drive the scale to zero.
+ */
 const MIN_SCALE = 0.15;
+const ABSOLUTE_MIN = 0.02;
 const MAX_SCALE = 2.5;
+
+/** The scale at which these boxes all fit in a window of this size. */
+function scaleToFit(boxes: Box[], rect: { width: number; height: number }) {
+  if (!boxes.length) return 1;
+  const left = Math.min(...boxes.map((b) => b.x));
+  const top = Math.min(...boxes.map((b) => b.y));
+  const right = Math.max(...boxes.map((b) => b.x + b.w));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.h));
+  // Margin in pixels, not board units. As board units it scaled with the
+  // view: 60 units is a comfortable margin at life size and three pixels at
+  // six per cent, so a fitted board sat flush against the window edge and
+  // looked cut off even though all of it was there.
+  const pad = 48;
+  const scale = Math.min(
+    Math.max(1, rect.width - pad * 2) / (right - left),
+    Math.max(1, rect.height - pad * 2) / (bottom - top)
+  );
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
 
 function typeLabel(type: string) {
   return TYPE_OPTIONS.find((t) => t.value === type)?.label ?? type;
@@ -232,6 +267,15 @@ export function Board({
     return base;
   }, [items, overrides]);
   const [view, setView] = useState({ x: 120, y: 80, scale: 1 });
+  /**
+   * The lowest scale the wheel, the pinch and the zoom-out button will go to.
+   *
+   * Opened up only as far as this board actually needs, so a small board
+   * keeps the 15% floor and cannot be zoomed into a speck, while a large one
+   * can be seen whole. Set from the content rather than pressed into by Fit,
+   * so zooming out by hand reaches the same place the button does.
+   */
+  const [floor, setFloor] = useState(MIN_SCALE);
   const [selected, setSelected] = useState<string | null>(null);
   const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
   const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
@@ -428,6 +472,35 @@ export function Board({
     [shown, spots]
   );
 
+  /**
+   * Keep the zoom floor in step with the board.
+   *
+   * Without this the floor would only open up when Fit was pressed, so
+   * zooming out by hand would stop at 15% on a board the button could show
+   * whole - two ways to do the same thing disagreeing about how far out is
+   * allowed. Recomputed when the cards or frames move, and on a resize,
+   * because the floor is a question about this content in this window.
+   */
+  useEffect(() => {
+    const surfaceEl = surface.current;
+    if (!surfaceEl) return;
+
+    const recompute = () => {
+      const rect = surfaceEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const boxes = [...shownBoxes, ...(storedFrames ?? [])];
+      const needed = boxes.length ? scaleToFit(boxes, rect) : 1;
+      setFloor(
+        Math.max(ABSOLUTE_MIN, Math.min(MIN_SCALE, needed))
+      );
+    };
+
+    recompute();
+    const observer = new ResizeObserver(recompute);
+    observer.observe(surfaceEl);
+    return () => observer.disconnect();
+  }, [shownBoxes, storedFrames]);
+
   const frames = useFrames({
     projectId,
     frames: storedFrames ?? [],
@@ -579,7 +652,7 @@ export function Board({
       if (pinch.gap > 0) {
         const scale = Math.min(
           MAX_SCALE,
-          Math.max(MIN_SCALE, (pinch.scale * now.gap) / pinch.gap)
+          Math.max(floor, (pinch.scale * now.gap) / pinch.gap)
         );
         const ratio = scale / pinch.scale;
         // The board point that was between the fingers stays between them,
@@ -619,7 +692,7 @@ export function Board({
     if (!rect) return;
     const factor = Math.exp(-e.deltaY * 0.0015);
     setView((v) => {
-      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, v.scale * factor));
+      const scale = Math.min(MAX_SCALE, Math.max(floor, v.scale * factor));
       const ratio = scale / v.scale;
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
@@ -639,7 +712,7 @@ export function Board({
     const px = rect.width / 2;
     const py = rect.height / 2;
     setView((v) => {
-      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, v.scale * factor));
+      const scale = Math.min(MAX_SCALE, Math.max(floor, v.scale * factor));
       const ratio = scale / v.scale;
       return { scale, x: px - (px - v.x) * ratio, y: py - (py - v.y) * ratio };
     });
@@ -1048,15 +1121,13 @@ export function Board({
       const top = Math.min(...boxes.map((b) => b.y));
       const right = Math.max(...boxes.map((b) => b.x + b.w));
       const bottom = Math.max(...boxes.map((b) => b.y + b.h));
-      const pad = 60;
 
+      // Never below ABSOLUTE_MIN, never magnified past life size, and
+      // otherwise exactly what the boxes need. Clamping this to MIN_SCALE is
+      // what made Fit fail to fit.
       const scale = Math.max(
-        MIN_SCALE,
-        Math.min(
-          1,
-          rect.width / (right - left + pad * 2),
-          rect.height / (bottom - top + pad * 2)
-        )
+        ABSOLUTE_MIN,
+        Math.min(1, scaleToFit(boxes, rect))
       );
       setView({
         scale,
@@ -1306,7 +1377,7 @@ export function Board({
           <button
             type="button"
             onClick={() => zoomBy(1 / 1.25)}
-            disabled={view.scale <= MIN_SCALE}
+            disabled={view.scale <= floor}
             title="Zoom out"
             aria-label="Zoom out"
             className="press rounded-lg px-2.5 py-1 text-[15px] leading-none text-ink-secondary hover:text-ink disabled:opacity-30 max-md:hidden"
