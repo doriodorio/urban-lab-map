@@ -121,6 +121,32 @@ function typeLabel(type: string) {
 }
 
 /**
+ * The size of type that fills a sticky.
+ *
+ * A sticky is read at a glance from across the board, and what makes that
+ * work is that a short one is written large. Type at one fixed size gives
+ * the opposite: three words marooned in a square, and a paragraph clipped
+ * at the bottom with no sign of how much was lost.
+ *
+ * So the size comes from the text's own length against the box's area. A
+ * character occupies about 0.72 of its size squared - roughly 0.55 wide by
+ * 1.3 line height - and a sticky gives about half its box to text once the
+ * header, the padding and a selected card's buttons have taken theirs.
+ * Resizing therefore resizes the writing, because the box is the only term
+ * here that the drag changes.
+ *
+ * The ceiling goes on the short side, not the area, so the same rule holds
+ * whatever the shape: at most about three and a half lines before a sticky
+ * is simply full. Taking it from the area instead would let a two-word
+ * quote in a wide box ask for type taller than the box it sits in.
+ */
+function fitFontSize(w: number, h: number, text: string) {
+  const chars = Math.max(12, text.trim().length);
+  const fitted = Math.sqrt((w * h * 0.5) / (0.72 * chars));
+  return Math.max(6, Math.min(Math.min(w, h) * 0.22, fitted));
+}
+
+/**
  * Where a connector should leave a card.
  *
  * The nearest point on the card's edge to the other end, so a line between
@@ -831,6 +857,23 @@ export function Board({
     router.refresh();
     return null;
   };
+
+  /**
+   * How big the unlink badge is, in board units.
+   *
+   * It used to be 9/scale, which is 9 screen pixels at every zoom. Zoomed
+   * out that is the one thing on the board that does not get smaller: at 6%
+   * a card is a few pixels wide and the badge sits on top of the whole
+   * thicket, so a board of 178 connections reads as 178 crosses with some
+   * material faintly behind them. The crosses are not the work.
+   *
+   * Now it holds 9 pixels only while zoomed in, and from 100% down it
+   * shrinks with everything else, so a connection looks like a line again.
+   * Below three pixels it is not drawn at all - too small to aim at, and by
+   * then it is a speck of grit rather than a control.
+   */
+  const badgeRadius = 9 / Math.max(1, view.scale);
+  const badgeShown = badgeRadius * view.scale >= 3;
 
   const removeLink = async (linkId: string) => {
     const result = await deleteItemLinkAction(projectId, linkId);
@@ -1724,27 +1767,31 @@ export function Board({
                     strokeOpacity={0.35}
                     strokeWidth={2 / view.scale}
                   />
-                  <circle
-                    cx={mx}
-                    cy={my}
-                    r={9 / view.scale}
-                    fill="var(--card)"
-                    stroke="var(--rule)"
-                    strokeWidth={1 / view.scale}
-                    className="pointer-events-auto cursor-pointer"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => void removeLink(link.id)}
-                  />
-                  <text
-                    x={mx}
-                    y={my + 3.5 / view.scale}
-                    textAnchor="middle"
-                    fontSize={11 / view.scale}
-                    fill="var(--ink-secondary)"
-                    className="pointer-events-none select-none"
-                  >
-                    ✕
-                  </text>
+                  {badgeShown && (
+                    <>
+                      <circle
+                        cx={mx}
+                        cy={my}
+                        r={badgeRadius}
+                        fill="var(--card)"
+                        stroke="var(--rule)"
+                        strokeWidth={badgeRadius / 9}
+                        className="pointer-events-auto cursor-pointer"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => void removeLink(link.id)}
+                      />
+                      <text
+                        x={mx}
+                        y={my + badgeRadius * 0.39}
+                        textAnchor="middle"
+                        fontSize={badgeRadius * 1.22}
+                        fill="var(--ink-secondary)"
+                        className="pointer-events-none select-none"
+                      >
+                        ✕
+                      </text>
+                    </>
+                  )}
                 </g>
               );
             })}
@@ -1773,6 +1820,39 @@ export function Board({
             // Its own colour if it was given one, otherwise its layer's.
             const color = ownColor(item) ?? layer?.color ?? null;
 
+            /**
+             * Notes and quotes are drawn as stickies, the way they were
+             * written - but not as the same sticky.
+             *
+             * Most of what arrives from a board was a sticky, and a sticky
+             * is square: that is what lets a wall of them be scanned at all.
+             * Rendered as a column of ragged-height cards they stop being a
+             * wall and become a list, which is a different kind of thinking
+             * from the one the group was doing.
+             *
+             * A quote is twice as wide as it is tall. Not decoration: a
+             * quote is somebody else's words and a note is the group's own,
+             * and on a board of five hundred the difference has to survive
+             * being seen rather than read. Shape carries it at any zoom,
+             * where a label in the header is gone by 40%.
+             *
+             * A card carrying a photograph is left alone either way. Giving
+             * it a fixed box would hand the picture the whole of it and clip
+             * the writing, and a card with a photograph is not a sticky.
+             *
+             * Everything inside is sized from the box, so dragging the
+             * corner scales the sticky rather than reflowing it - the
+             * header, its lettering and the dot included, which otherwise
+             * stay put and swallow a small one whole.
+             */
+            const isSticky =
+              (item.type === "text" || item.type === "quote") && !cover;
+            const stickyH = item.type === "quote" ? spot.w / 2 : spot.w;
+            const noteK = spot.w / DEFAULT_WIDTH;
+            const noteFs = isSticky
+              ? fitFontSize(spot.w, stickyH, `${item.title ?? ""} ${item.body ?? ""}`)
+              : 0;
+
             return (
               <div
                 key={item.id}
@@ -1796,11 +1876,24 @@ export function Board({
                 className={`absolute flex cursor-grab flex-col overflow-hidden rounded-xl border bg-card shadow-sm active:cursor-grabbing ${
                   isSelected ? "border-ink" : "border-rule"
                 } ${connectingFrom && connectingFrom !== item.id ? "ring-2 ring-ink/20" : ""}`}
-                style={{ left: spot.x, top: spot.y, width: spot.w }}
+                style={{
+                  left: spot.x,
+                  top: spot.y,
+                  width: spot.w,
+                  ...(isSticky ? { height: stickyH } : null),
+                }}
               >
                 <div
-                  className="flex items-center gap-1.5 border-b border-rule px-2.5 py-1.5"
-                  style={color ? { background: headerTint(color) } : undefined}
+                  className="flex shrink-0 items-center gap-1.5 border-b border-rule px-2.5 py-1.5"
+                  style={{
+                    ...(color ? { background: headerTint(color) } : null),
+                    ...(isSticky
+                      ? {
+                          padding: `${6 * noteK}px ${10 * noteK}px`,
+                          gap: 6 * noteK,
+                        }
+                      : null),
+                  }}
                 >
                   {/* The dot is always the layer's, so a card given its own
                       colour still says where it belongs. Ringed, or on a
@@ -1811,13 +1904,19 @@ export function Board({
                       aria-label={`Layer: ${layer.name}`}
                       title={`Layer: ${layer.name}`}
                       className="h-2 w-2 shrink-0 rounded-full ring-1 ring-card"
-                      style={{ background: layer.color }}
+                      style={{
+                        background: layer.color,
+                        ...(isSticky
+                          ? { height: 8 * noteK, width: 8 * noteK }
+                          : null),
+                      }}
                     />
                   )}
                   <span
                     className={`truncate text-[10px] uppercase tracking-wide ${
                       color ? "text-ink" : "text-ink-muted"
                     }`}
+                    style={isSticky ? { fontSize: 10 * noteK } : undefined}
                   >
                     {typeLabel(item.type)}
                   </span>
@@ -1850,12 +1949,40 @@ export function Board({
                     the wrong way round - trailing punctuation jumping to the
                     far side of the line is how it shows. Each text takes its
                     direction from its own first strong character. */}
-                <div className="flex flex-col gap-1 px-2.5 py-2">
-                  <p dir="auto" className="display text-[15px] leading-tight">
-                    {item.title || "Untitled"}
-                  </p>
+                <div
+                  className={`flex flex-col gap-1 px-2.5 py-2 ${
+                    isSticky ? "min-h-0 flex-1" : ""
+                  }`}
+                  style={
+                    isSticky
+                      ? {
+                          padding: `${8 * noteK}px ${10 * noteK}px`,
+                          gap: 4 * noteK,
+                        }
+                      : undefined
+                  }
+                >
+                  {/* A sticky with no title of its own shows none. Most
+                      quotes have no title, and "Untitled" set large enough
+                      to fill a box is the loudest word on the board saying
+                      the least. A card with nothing in it at all still says
+                      so, or it would be a blank rectangle. */}
+                  {(!isSticky || item.title || !item.body) && (
+                    <p
+                      dir="auto"
+                      className="display text-[15px] leading-tight"
+                      style={isSticky ? { fontSize: noteFs * 1.15 } : undefined}
+                    >
+                      {item.title || "Untitled"}
+                    </p>
+                  )}
                   {item.body && (
-                    <div className="max-h-[220px] overflow-hidden text-[12px] leading-relaxed text-ink-secondary">
+                    <div
+                      className={`overflow-hidden text-[12px] leading-relaxed text-ink-secondary ${
+                        isSticky ? "min-h-0 flex-1" : "max-h-[220px]"
+                      }`}
+                      style={isSticky ? { fontSize: noteFs } : undefined}
+                    >
                       {/* Line by line, for two reasons that turned up in the
                           same card. A note typed as "Entrainment" and then a
                           Hebrew definition is one block whose first strong
@@ -1871,7 +1998,11 @@ export function Board({
                     </div>
                   )}
                   {item.attribution && (
-                    <p dir="auto" className="truncate text-[11px] text-ink-muted">
+                    <p
+                      dir="auto"
+                      className="truncate text-[11px] text-ink-muted"
+                      style={isSticky ? { fontSize: noteFs * 0.8 } : undefined}
+                    >
                       {item.attribution}
                     </p>
                   )}
