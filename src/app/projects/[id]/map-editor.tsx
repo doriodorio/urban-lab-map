@@ -66,6 +66,7 @@ import {
   useSheetAboveMargin,
   type MarginEntry,
 } from "@/components/margin-column";
+import { mediaSrc } from "@/lib/media-url";
 
 type Layer = { id: string; name: string; color: string | null };
 type Geometry =
@@ -901,7 +902,7 @@ export function MapEditor({
       const [[north, west], [south, east]] = project.base_map_bounds;
       map.addSource("base-map-overlay", {
         type: "image",
-        url: project.base_map_image_url,
+        url: mediaSrc(project.base_map_image_url),
         coordinates: [
           [west, north],
           [east, north],
@@ -3183,7 +3184,7 @@ function ItemsPanel({
                     {image ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={image}
+                        src={mediaSrc(image)}
                         alt=""
                         loading="lazy"
                         className="size-10 shrink-0 rounded border border-rule object-cover"
@@ -4042,11 +4043,11 @@ function ItemDetail({
             return <ItemImage key={i} url={m.url} alt={item.title ?? ""} />;
           }
           if (m.type === "audio") {
-            return <audio key={i} controls src={m.url} className="w-full" />;
+            return <audio key={i} controls src={mediaSrc(m.url)} className="w-full" />;
           }
           if (m.type === "video") {
             return (
-              <video key={i} controls src={m.url} className="w-full rounded-xl" />
+              <video key={i} controls src={mediaSrc(m.url)} className="w-full rounded-xl" />
             );
           }
           return (

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { asPlacement } from "@/lib/placement";
 import { createClient } from "@/lib/supabase/server";
+import { mediaHref, storagePath } from "@/lib/media-url";
 import { placeConnected } from "./board/place-connected";
 import { MAP_STYLES } from "@/lib/base-maps";
 import { CATEGORIES } from "@/lib/categories";
@@ -127,11 +128,10 @@ async function uploadFile(
     throw new Error(error.message);
   }
 
-  const {
-    data: { publicUrl },
-  } = supabase.storage.from("project-media").getPublicUrl(path);
-
-  return publicUrl;
+  // Stored pointing at the gate rather than at storage. The bucket is
+  // private, so a storage url would be dead the moment it was written; see
+  // lib/media-url.ts for why this is a path and not an absolute url.
+  return mediaHref(path);
 }
 
 const VALID_TYPES = [
@@ -784,16 +784,12 @@ export async function deleteItem(projectId: string, itemId: string) {
   return { success: true };
 }
 
-// Media urls are public bucket urls; the storage API needs the path within
-// the bucket. Anything not served from our bucket (embedded YouTube/Vimeo
-// links, for instance) has no file to remove and is skipped.
-const BUCKET_MARKER = "/storage/v1/object/public/project-media/";
-
-function storagePathFromUrl(url: string): string | null {
-  const at = url.indexOf(BUCKET_MARKER);
-  if (at === -1) return null;
-  return decodeURIComponent(url.slice(at + BUCKET_MARKER.length));
-}
+// Media urls written since the bucket was closed point at the gate; rows
+// written before it carry an absolute bucket url. The storage API wants the
+// path within the bucket either way, and storagePath reads both. Anything
+// not ours (an embedded YouTube or Vimeo link, say) has no file to remove
+// and comes back null.
+const storagePathFromUrl = storagePath;
 
 /**
  * Bring this project's media files into its own storage folder.
@@ -860,10 +856,7 @@ export async function relocateProjectMedia(
         continue;
       }
 
-      const {
-        data: { publicUrl },
-      } = bucket.getPublicUrl(target);
-      next.push({ ...entry, url: publicUrl });
+      next.push({ ...entry, url: mediaHref(target) });
       stale.push(path);
       moved += 1;
     }

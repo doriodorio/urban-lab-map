@@ -33,6 +33,7 @@ import { ColorRow, headerTint } from "./card-color";
 import { CardEditor, type DetailsChange } from "./card-editor";
 import { FrameShape, frameLabel, type Frame } from "./frame-layer";
 import { useFrames, type FrameActions } from "./use-frames";
+import { mediaSrc } from "@/lib/media-url";
 
 type Media = { url: string; type: string };
 type Item = {
@@ -1935,7 +1936,7 @@ export function Board({
                 {cover && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={cover.url}
+                    src={mediaSrc(cover.url)}
                     alt=""
                     draggable={false}
                     className="w-full object-cover"
@@ -2357,7 +2358,7 @@ function Picker({
                 {cover ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={cover.url}
+                    src={mediaSrc(cover.url)}
                     alt=""
                     className="h-10 w-10 shrink-0 rounded object-cover"
                   />

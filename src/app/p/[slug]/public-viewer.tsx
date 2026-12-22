@@ -35,6 +35,7 @@ import {
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { toVideoEmbed, linkHost } from "@/lib/embed";
+import { mediaSrc } from "@/lib/media-url";
 
 type Layer = { id: string; name: string; color: string | null };
 type Geometry =
@@ -404,7 +405,7 @@ export function PublicViewer({
       const [[north, west], [south, east]] = project.base_map_bounds;
       map.addSource("base-map-overlay", {
         type: "image",
-        url: project.base_map_image_url,
+        url: mediaSrc(project.base_map_image_url),
         coordinates: [
           [west, north],
           [east, north],
@@ -1011,7 +1012,7 @@ function StatementPanel({
         // full height on a wide screen and 48vh stacked, so the cap follows.
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={coverImageUrl}
+          src={mediaSrc(coverImageUrl)}
           alt=""
           className="max-h-[24vh] w-full rounded-md border border-rule object-cover md:max-h-[50vh]"
         />
@@ -1300,7 +1301,7 @@ function ExplorePanel({
                           {image ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
-                              src={image}
+                              src={mediaSrc(image)}
                               alt=""
                               className="aspect-square w-full object-cover"
                             />
@@ -1388,7 +1389,7 @@ function ItemCard({
             // eslint-disable-next-line @next/next/no-img-element
             <img
               key={i}
-              src={m.url}
+              src={mediaSrc(m.url)}
               alt={item.title ?? ""}
               draggable={false}
               className="w-full rounded-md border border-rule"
@@ -1396,11 +1397,11 @@ function ItemCard({
           );
         }
         if (m.type === "audio") {
-          return <audio key={i} controls src={m.url} className="w-full" />;
+          return <audio key={i} controls src={mediaSrc(m.url)} className="w-full" />;
         }
         if (m.type === "video") {
           return (
-            <video key={i} controls src={m.url} className="w-full rounded-md" />
+            <video key={i} controls src={mediaSrc(m.url)} className="w-full rounded-md" />
           );
         }
         return <PublicEmbeddedLink key={i} url={m.url} />;
