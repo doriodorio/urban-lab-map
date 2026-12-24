@@ -33,6 +33,7 @@ import { ColorRow, headerTint } from "./card-color";
 import { CardEditor, type DetailsChange } from "./card-editor";
 import { FrameShape, frameLabel, type Frame } from "./frame-layer";
 import { useFrames, type FrameActions } from "./use-frames";
+import { mediaSrc } from "@/lib/media-url";
 
 type Media = { url: string; type: string };
 type Item = {
@@ -78,11 +79,72 @@ function toggled(set: Set<string>, value: string) {
   return next;
 }
 
+/**
+ * How far out the view may be zoomed.
+ *
+ * MIN_SCALE is the floor for a board you can already see: below it a card is
+ * a smear and zooming further only loses your place. But it is a floor, not a
+ * limit on how big a board can be, and Fit used to clamp to it - which meant
+ * that on a board wider than MIN_SCALE could show, the button marked Fit did
+ * not fit, and the zoom-out button sat disabled at 15% with four screens of
+ * cards off the right-hand edge. The קבוצה 2 import is 25,610 board units
+ * across; at 15% that is 3,841 pixels of a 800-pixel window.
+ *
+ * So the floor gives way to the content: it is MIN_SCALE, or whatever the
+ * board needs to be seen whole, whichever is smaller. ABSOLUTE_MIN is there
+ * so that a stray enormous coordinate cannot drive the scale to zero.
+ */
 const MIN_SCALE = 0.15;
+const ABSOLUTE_MIN = 0.02;
 const MAX_SCALE = 2.5;
+
+/** The scale at which these boxes all fit in a window of this size. */
+function scaleToFit(boxes: Box[], rect: { width: number; height: number }) {
+  if (!boxes.length) return 1;
+  const left = Math.min(...boxes.map((b) => b.x));
+  const top = Math.min(...boxes.map((b) => b.y));
+  const right = Math.max(...boxes.map((b) => b.x + b.w));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.h));
+  // Margin in pixels, not board units. As board units it scaled with the
+  // view: 60 units is a comfortable margin at life size and three pixels at
+  // six per cent, so a fitted board sat flush against the window edge and
+  // looked cut off even though all of it was there.
+  const pad = 48;
+  const scale = Math.min(
+    Math.max(1, rect.width - pad * 2) / (right - left),
+    Math.max(1, rect.height - pad * 2) / (bottom - top)
+  );
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
 
 function typeLabel(type: string) {
   return TYPE_OPTIONS.find((t) => t.value === type)?.label ?? type;
+}
+
+/**
+ * The size of type that fills a sticky.
+ *
+ * A sticky is read at a glance from across the board, and what makes that
+ * work is that a short one is written large. Type at one fixed size gives
+ * the opposite: three words marooned in a square, and a paragraph clipped
+ * at the bottom with no sign of how much was lost.
+ *
+ * So the size comes from the text's own length against the box's area. A
+ * character occupies about 0.72 of its size squared - roughly 0.55 wide by
+ * 1.3 line height - and a sticky gives about half its box to text once the
+ * header, the padding and a selected card's buttons have taken theirs.
+ * Resizing therefore resizes the writing, because the box is the only term
+ * here that the drag changes.
+ *
+ * The ceiling goes on the short side, not the area, so the same rule holds
+ * whatever the shape: at most about three and a half lines before a sticky
+ * is simply full. Taking it from the area instead would let a two-word
+ * quote in a wide box ask for type taller than the box it sits in.
+ */
+function fitFontSize(w: number, h: number, text: string) {
+  const chars = Math.max(12, text.trim().length);
+  const fitted = Math.sqrt((w * h * 0.5) / (0.72 * chars));
+  return Math.max(6, Math.min(Math.min(w, h) * 0.22, fitted));
 }
 
 /**
@@ -232,6 +294,15 @@ export function Board({
     return base;
   }, [items, overrides]);
   const [view, setView] = useState({ x: 120, y: 80, scale: 1 });
+  /**
+   * The lowest scale the wheel, the pinch and the zoom-out button will go to.
+   *
+   * Opened up only as far as this board actually needs, so a small board
+   * keeps the 15% floor and cannot be zoomed into a speck, while a large one
+   * can be seen whole. Set from the content rather than pressed into by Fit,
+   * so zooming out by hand reaches the same place the button does.
+   */
+  const [floor, setFloor] = useState(MIN_SCALE);
   const [selected, setSelected] = useState<string | null>(null);
   const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
   const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
@@ -428,6 +499,35 @@ export function Board({
     [shown, spots]
   );
 
+  /**
+   * Keep the zoom floor in step with the board.
+   *
+   * Without this the floor would only open up when Fit was pressed, so
+   * zooming out by hand would stop at 15% on a board the button could show
+   * whole - two ways to do the same thing disagreeing about how far out is
+   * allowed. Recomputed when the cards or frames move, and on a resize,
+   * because the floor is a question about this content in this window.
+   */
+  useEffect(() => {
+    const surfaceEl = surface.current;
+    if (!surfaceEl) return;
+
+    const recompute = () => {
+      const rect = surfaceEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const boxes = [...shownBoxes, ...(storedFrames ?? [])];
+      const needed = boxes.length ? scaleToFit(boxes, rect) : 1;
+      setFloor(
+        Math.max(ABSOLUTE_MIN, Math.min(MIN_SCALE, needed))
+      );
+    };
+
+    recompute();
+    const observer = new ResizeObserver(recompute);
+    observer.observe(surfaceEl);
+    return () => observer.disconnect();
+  }, [shownBoxes, storedFrames]);
+
   const frames = useFrames({
     projectId,
     frames: storedFrames ?? [],
@@ -579,7 +679,7 @@ export function Board({
       if (pinch.gap > 0) {
         const scale = Math.min(
           MAX_SCALE,
-          Math.max(MIN_SCALE, (pinch.scale * now.gap) / pinch.gap)
+          Math.max(floor, (pinch.scale * now.gap) / pinch.gap)
         );
         const ratio = scale / pinch.scale;
         // The board point that was between the fingers stays between them,
@@ -619,7 +719,7 @@ export function Board({
     if (!rect) return;
     const factor = Math.exp(-e.deltaY * 0.0015);
     setView((v) => {
-      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, v.scale * factor));
+      const scale = Math.min(MAX_SCALE, Math.max(floor, v.scale * factor));
       const ratio = scale / v.scale;
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
@@ -639,7 +739,7 @@ export function Board({
     const px = rect.width / 2;
     const py = rect.height / 2;
     setView((v) => {
-      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, v.scale * factor));
+      const scale = Math.min(MAX_SCALE, Math.max(floor, v.scale * factor));
       const ratio = scale / v.scale;
       return { scale, x: px - (px - v.x) * ratio, y: py - (py - v.y) * ratio };
     });
@@ -758,6 +858,23 @@ export function Board({
     router.refresh();
     return null;
   };
+
+  /**
+   * How big the unlink badge is, in board units.
+   *
+   * It used to be 9/scale, which is 9 screen pixels at every zoom. Zoomed
+   * out that is the one thing on the board that does not get smaller: at 6%
+   * a card is a few pixels wide and the badge sits on top of the whole
+   * thicket, so a board of 178 connections reads as 178 crosses with some
+   * material faintly behind them. The crosses are not the work.
+   *
+   * Now it holds 9 pixels only while zoomed in, and from 100% down it
+   * shrinks with everything else, so a connection looks like a line again.
+   * Below three pixels it is not drawn at all - too small to aim at, and by
+   * then it is a speck of grit rather than a control.
+   */
+  const badgeRadius = 9 / Math.max(1, view.scale);
+  const badgeShown = badgeRadius * view.scale >= 3;
 
   const removeLink = async (linkId: string) => {
     const result = await deleteItemLinkAction(projectId, linkId);
@@ -1048,15 +1165,13 @@ export function Board({
       const top = Math.min(...boxes.map((b) => b.y));
       const right = Math.max(...boxes.map((b) => b.x + b.w));
       const bottom = Math.max(...boxes.map((b) => b.y + b.h));
-      const pad = 60;
 
+      // Never below ABSOLUTE_MIN, never magnified past life size, and
+      // otherwise exactly what the boxes need. Clamping this to MIN_SCALE is
+      // what made Fit fail to fit.
       const scale = Math.max(
-        MIN_SCALE,
-        Math.min(
-          1,
-          rect.width / (right - left + pad * 2),
-          rect.height / (bottom - top + pad * 2)
-        )
+        ABSOLUTE_MIN,
+        Math.min(1, scaleToFit(boxes, rect))
       );
       setView({
         scale,
@@ -1306,7 +1421,7 @@ export function Board({
           <button
             type="button"
             onClick={() => zoomBy(1 / 1.25)}
-            disabled={view.scale <= MIN_SCALE}
+            disabled={view.scale <= floor}
             title="Zoom out"
             aria-label="Zoom out"
             className="press rounded-lg px-2.5 py-1 text-[15px] leading-none text-ink-secondary hover:text-ink disabled:opacity-30 max-md:hidden"
@@ -1653,27 +1768,31 @@ export function Board({
                     strokeOpacity={0.35}
                     strokeWidth={2 / view.scale}
                   />
-                  <circle
-                    cx={mx}
-                    cy={my}
-                    r={9 / view.scale}
-                    fill="var(--card)"
-                    stroke="var(--rule)"
-                    strokeWidth={1 / view.scale}
-                    className="pointer-events-auto cursor-pointer"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => void removeLink(link.id)}
-                  />
-                  <text
-                    x={mx}
-                    y={my + 3.5 / view.scale}
-                    textAnchor="middle"
-                    fontSize={11 / view.scale}
-                    fill="var(--ink-secondary)"
-                    className="pointer-events-none select-none"
-                  >
-                    ✕
-                  </text>
+                  {badgeShown && (
+                    <>
+                      <circle
+                        cx={mx}
+                        cy={my}
+                        r={badgeRadius}
+                        fill="var(--card)"
+                        stroke="var(--rule)"
+                        strokeWidth={badgeRadius / 9}
+                        className="pointer-events-auto cursor-pointer"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => void removeLink(link.id)}
+                      />
+                      <text
+                        x={mx}
+                        y={my + badgeRadius * 0.39}
+                        textAnchor="middle"
+                        fontSize={badgeRadius * 1.22}
+                        fill="var(--ink-secondary)"
+                        className="pointer-events-none select-none"
+                      >
+                        ✕
+                      </text>
+                    </>
+                  )}
                 </g>
               );
             })}
@@ -1702,6 +1821,39 @@ export function Board({
             // Its own colour if it was given one, otherwise its layer's.
             const color = ownColor(item) ?? layer?.color ?? null;
 
+            /**
+             * Notes and quotes are drawn as stickies, the way they were
+             * written - but not as the same sticky.
+             *
+             * Most of what arrives from a board was a sticky, and a sticky
+             * is square: that is what lets a wall of them be scanned at all.
+             * Rendered as a column of ragged-height cards they stop being a
+             * wall and become a list, which is a different kind of thinking
+             * from the one the group was doing.
+             *
+             * A quote is twice as wide as it is tall. Not decoration: a
+             * quote is somebody else's words and a note is the group's own,
+             * and on a board of five hundred the difference has to survive
+             * being seen rather than read. Shape carries it at any zoom,
+             * where a label in the header is gone by 40%.
+             *
+             * A card carrying a photograph is left alone either way. Giving
+             * it a fixed box would hand the picture the whole of it and clip
+             * the writing, and a card with a photograph is not a sticky.
+             *
+             * Everything inside is sized from the box, so dragging the
+             * corner scales the sticky rather than reflowing it - the
+             * header, its lettering and the dot included, which otherwise
+             * stay put and swallow a small one whole.
+             */
+            const isSticky =
+              (item.type === "text" || item.type === "quote") && !cover;
+            const stickyH = item.type === "quote" ? spot.w / 2 : spot.w;
+            const noteK = spot.w / DEFAULT_WIDTH;
+            const noteFs = isSticky
+              ? fitFontSize(spot.w, stickyH, `${item.title ?? ""} ${item.body ?? ""}`)
+              : 0;
+
             return (
               <div
                 key={item.id}
@@ -1725,11 +1877,24 @@ export function Board({
                 className={`absolute flex cursor-grab flex-col overflow-hidden rounded-xl border bg-card shadow-sm active:cursor-grabbing ${
                   isSelected ? "border-ink" : "border-rule"
                 } ${connectingFrom && connectingFrom !== item.id ? "ring-2 ring-ink/20" : ""}`}
-                style={{ left: spot.x, top: spot.y, width: spot.w }}
+                style={{
+                  left: spot.x,
+                  top: spot.y,
+                  width: spot.w,
+                  ...(isSticky ? { height: stickyH } : null),
+                }}
               >
                 <div
-                  className="flex items-center gap-1.5 border-b border-rule px-2.5 py-1.5"
-                  style={color ? { background: headerTint(color) } : undefined}
+                  className="flex shrink-0 items-center gap-1.5 border-b border-rule px-2.5 py-1.5"
+                  style={{
+                    ...(color ? { background: headerTint(color) } : null),
+                    ...(isSticky
+                      ? {
+                          padding: `${6 * noteK}px ${10 * noteK}px`,
+                          gap: 6 * noteK,
+                        }
+                      : null),
+                  }}
                 >
                   {/* The dot is always the layer's, so a card given its own
                       colour still says where it belongs. Ringed, or on a
@@ -1740,13 +1905,19 @@ export function Board({
                       aria-label={`Layer: ${layer.name}`}
                       title={`Layer: ${layer.name}`}
                       className="h-2 w-2 shrink-0 rounded-full ring-1 ring-card"
-                      style={{ background: layer.color }}
+                      style={{
+                        background: layer.color,
+                        ...(isSticky
+                          ? { height: 8 * noteK, width: 8 * noteK }
+                          : null),
+                      }}
                     />
                   )}
                   <span
                     className={`truncate text-[10px] uppercase tracking-wide ${
                       color ? "text-ink" : "text-ink-muted"
                     }`}
+                    style={isSticky ? { fontSize: 10 * noteK } : undefined}
                   >
                     {typeLabel(item.type)}
                   </span>
@@ -1765,7 +1936,7 @@ export function Board({
                 {cover && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={cover.url}
+                    src={mediaSrc(cover.url)}
                     alt=""
                     draggable={false}
                     className="w-full object-cover"
@@ -1779,12 +1950,40 @@ export function Board({
                     the wrong way round - trailing punctuation jumping to the
                     far side of the line is how it shows. Each text takes its
                     direction from its own first strong character. */}
-                <div className="flex flex-col gap-1 px-2.5 py-2">
-                  <p dir="auto" className="display text-[15px] leading-tight">
-                    {item.title || "Untitled"}
-                  </p>
+                <div
+                  className={`flex flex-col gap-1 px-2.5 py-2 ${
+                    isSticky ? "min-h-0 flex-1" : ""
+                  }`}
+                  style={
+                    isSticky
+                      ? {
+                          padding: `${8 * noteK}px ${10 * noteK}px`,
+                          gap: 4 * noteK,
+                        }
+                      : undefined
+                  }
+                >
+                  {/* A sticky with no title of its own shows none. Most
+                      quotes have no title, and "Untitled" set large enough
+                      to fill a box is the loudest word on the board saying
+                      the least. A card with nothing in it at all still says
+                      so, or it would be a blank rectangle. */}
+                  {(!isSticky || item.title || !item.body) && (
+                    <p
+                      dir="auto"
+                      className="display text-[15px] leading-tight"
+                      style={isSticky ? { fontSize: noteFs * 1.15 } : undefined}
+                    >
+                      {item.title || "Untitled"}
+                    </p>
+                  )}
                   {item.body && (
-                    <div className="max-h-[220px] overflow-hidden text-[12px] leading-relaxed text-ink-secondary">
+                    <div
+                      className={`overflow-hidden text-[12px] leading-relaxed text-ink-secondary ${
+                        isSticky ? "min-h-0 flex-1" : "max-h-[220px]"
+                      }`}
+                      style={isSticky ? { fontSize: noteFs } : undefined}
+                    >
                       {/* Line by line, for two reasons that turned up in the
                           same card. A note typed as "Entrainment" and then a
                           Hebrew definition is one block whose first strong
@@ -1800,7 +1999,11 @@ export function Board({
                     </div>
                   )}
                   {item.attribution && (
-                    <p dir="auto" className="truncate text-[11px] text-ink-muted">
+                    <p
+                      dir="auto"
+                      className="truncate text-[11px] text-ink-muted"
+                      style={isSticky ? { fontSize: noteFs * 0.8 } : undefined}
+                    >
                       {item.attribution}
                     </p>
                   )}
@@ -2155,7 +2358,7 @@ function Picker({
                 {cover ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={cover.url}
+                    src={mediaSrc(cover.url)}
                     alt=""
                     className="h-10 w-10 shrink-0 rounded object-cover"
                   />

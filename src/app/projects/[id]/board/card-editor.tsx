@@ -5,6 +5,7 @@ import Link from "next/link";
 import { LinkPreview } from "@/components/link-preview";
 import { CATEGORIES, defaultCategory } from "@/lib/categories";
 import { readHttpUrl, withScheme } from "@/lib/http-url";
+import { mediaSrc } from "@/lib/media-url";
 
 /** Only what was changed, so that saving cannot write back stale fields. */
 export type DetailsChange = {
@@ -268,21 +269,21 @@ export function CardEditor({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   key={i}
-                  src={m.url}
+                  src={mediaSrc(m.url)}
                   alt={item.title ?? ""}
                   className="max-h-64 w-full rounded-lg object-contain"
                 />
               );
             }
             if (m.type === "audio") {
-              return <audio key={i} controls src={m.url} className="w-full" />;
+              return <audio key={i} controls src={mediaSrc(m.url)} className="w-full" />;
             }
             if (m.type === "video") {
               return (
                 <video
                   key={i}
                   controls
-                  src={m.url}
+                  src={mediaSrc(m.url)}
                   className="max-h-72 w-full rounded-lg"
                 />
               );

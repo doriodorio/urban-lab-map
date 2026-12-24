@@ -9,6 +9,7 @@ import { useHere, MEASURED_WITHIN_METRES, type Fix } from "@/lib/here";
 import { FIELD_BUTTONS, TYPE_OPTIONS } from "@/lib/item-types";
 import { ProjectBar } from "@/components/project-bar";
 import { preparePhoto } from "../photo-import";
+import { mediaSrc } from "@/lib/media-url";
 
 type Layer = { id: string; name: string; color: string | null };
 type ActionResult = { error?: string; success?: boolean };
@@ -927,7 +928,7 @@ function Details({
         <div className="flex flex-col gap-1">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={capture.url}
+            src={mediaSrc(capture.url)}
             alt=""
             className="h-32 w-full rounded-lg object-cover"
           />
@@ -941,7 +942,7 @@ function Details({
       )}
       {capture.kind === "sound" && (
         <div className="flex flex-col gap-1">
-          <audio controls src={capture.url} className="w-full" />
+          <audio controls src={mediaSrc(capture.url)} className="w-full" />
           <p className="text-[12px] text-ink-secondary">
             {clock(capture.seconds)} recorded
           </p>

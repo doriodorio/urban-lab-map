@@ -23,13 +23,17 @@ const KIND_LABEL: Record<string, string> = {
 
 export function ImportBoardForm({
   projectId,
+  slug,
   summary,
   skipped,
   links,
+  linksOnBoard,
+  linksLabelled,
   framesAlready,
   frames,
 }: {
   projectId: string;
+  slug: string;
   summary: {
     frames: number;
     items: number;
@@ -41,6 +45,8 @@ export function ImportBoardForm({
   };
   skipped: number;
   links: number;
+  linksOnBoard: number;
+  linksLabelled: number;
   framesAlready: number;
   frames: FramePreview[];
 }) {
@@ -52,14 +58,14 @@ export function ImportBoardForm({
   function run() {
     start(async () => {
       setUndone(null);
-      setReport(await importBoard(projectId));
+      setReport(await importBoard(projectId, slug));
     });
   }
 
   function undo() {
     start(async () => {
       setReport(null);
-      const result = await undoImport(projectId);
+      const result = await undoImport(projectId, slug);
       setUndone(result);
       // The board-frame count that blocks a second run is read on the server,
       // so without this the page still believes the frames are there and the
@@ -127,6 +133,23 @@ export function ImportBoardForm({
           {summary.extent.w.toLocaleString()} ×{" "}
           {summary.extent.h.toLocaleString()} board units
         </p>
+        {linksOnBoard > 0 && (
+          <p>
+            {links} of {linksOnBoard} connector
+            {linksOnBoard === 1 ? "" : "s"} can be made
+            {linksOnBoard > links
+              ? ` — the other ${
+                  linksOnBoard - links
+                } run to a picture, an empty sticky, or a frame this import leaves out`
+              : ""}
+            {linksLabelled > 0
+              ? ` · ${linksLabelled} ${
+                  linksLabelled === 1 ? "carries" : "carry"
+                } a label of its own, which becomes the link's note`
+              : ""}
+            . A link here is an unordered pair, so any arrowheads are not kept.
+          </p>
+        )}
       </div>
 
       <div className="flex flex-col gap-2">

@@ -1,5 +1,7 @@
+import Link from "next/link";
 import { ProjectBar } from "@/components/project-bar";
 import { notFound, redirect } from "next/navigation";
+import { isProjectId } from "@/lib/project-id";
 import { createClient } from "@/lib/supabase/server";
 import {
   updateProject,
@@ -27,6 +29,12 @@ export default async function ProjectSettingsPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+
+  // Not a uuid, so not a project. See lib/project-id.ts: without this
+  // a typo in the address becomes a 500 about running a migration.
+  if (!isProjectId(id)) {
+    notFound();
+  }
   const supabase = await createClient();
   const {
     data: { user },
@@ -167,6 +175,17 @@ export default async function ProjectSettingsPage({
           already points at. That pairing is what makes it an archive rather
           than an index — it opens in ten years with no account and no network.
           The large ones take a minute.
+        </p>
+        <p className="max-w-[60ch] text-sm leading-relaxed text-ink-secondary">
+          An archive goes back in as well as out:{" "}
+          <Link
+            href={`/projects/${project.id}/import-archive`}
+            className="underline"
+          >
+            import one into this project
+          </Link>{" "}
+          to bring another project&apos;s items, layers, links and threads
+          here without working in that project at all.
         </p>
       </section>
 

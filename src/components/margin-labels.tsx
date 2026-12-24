@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type * as maplibregl from "maplibre-gl";
 import { videoThumbnail } from "@/lib/embed";
 import { useMapInstance } from "@/lib/map-ready";
+import { mediaSrc } from "@/lib/media-url";
 
 /**
  * The gallery view: every item visible on the map gets a card in the margins,
@@ -537,7 +538,7 @@ export function MarginLabels({
           {l.image ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={l.image}
+              src={mediaSrc(l.image)}
               alt=""
               draggable={false}
               style={{ height: card.image, width: card.image }}
